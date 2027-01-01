@@ -1,6 +1,6 @@
 # OpenDAC documentation
 
-Start with the [project README](../README.md) for setup and use, or the [roadmap](../ROADMAP.md) for qualification status.
+Start with the [project README](../README.md) for setup and use, or the [verified baseline](history/roadmap.md#verified-baseline) for qualification evidence. Track current work in [GitHub Issues](https://github.com/jgennari/OpenDAC/issues) and [Milestones](https://github.com/jgennari/OpenDAC/milestones).
 
 ## Current guides
 

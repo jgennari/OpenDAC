@@ -2,7 +2,7 @@
 
 > The generated live-stock image in this record is historical. Saved trace comparison is independent of that build. [Active builds](../build-map.md)
 
-**Research fixtures only.** The [firmware roadmap](../../ROADMAP.md) uses stock as a behavioral reference. Production builds must remain independent. Keep EchoLab Live as the development firmware. The extracted codec code fits beside the saved menu in an offline model. The hybrid gives us a second way to test sample generation under the stock layout. Installing that image would give up our demonstrated Live control path.
+**Research fixtures only.** Firmware development used stock as a behavioral reference. Production builds must remain independent. Keep EchoLab Live as the development firmware. The extracted codec code fits beside the saved menu in an offline model. The hybrid gives us a second way to test sample generation under the stock layout. Installing that image would give up our demonstrated Live control path.
 
 **Historical reproduction, removed in v0.3.0.** The stock-options script used the pinned 1.6.0 slot and menu ELF, the board Python environment with Capstone, Unicorn and pyelftools, Clang with ARM support, and the two local decoded loader fixtures in `target/ref`. It created a fresh directory under `target/stock-options.*` with the slice, memory and USB reports. Firmware changes existed only in process memory and no connected device was required. The findings below are retained as evidence.
 

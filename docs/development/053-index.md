@@ -2,7 +2,7 @@
 
 > Historical v0.5.3 experiment. Its commands and symbol names apply to that tag only. v0.5.4 uses [one player memory layout](player-recipe.md#player-memory).
 
-[v0.5.3](../../CHANGELOG.md#v053) shipped the [three-page cache](052-cache.md). The extra 20 KiB remains unallocated in the standard player. See the [v0.5.4 qualification plan](../../ROADMAP.md#cache-performance-and-ram-ownership).
+[v0.5.3](../../CHANGELOG.md#v053) shipped the [three-page cache](052-cache.md). The extra 20 KiB remains unallocated in the standard player. See [GitHub Issues](https://github.com/jgennari/OpenDAC/issues) for follow-up on cache performance and RAM ownership.
 
 Use the private variant in the linked simulator. The [Nano qualification log](053-qualification.md) tracks physical checks separately. The ordinary distribution and both diagnostic builds omit the index.
 

@@ -1,6 +1,6 @@
 # OpenDAC v0.3.1 cleanup
 
-The [roadmap](../ROADMAP.md) tracks this migration. Keep public player images separate from hardware slot images, Loader references, backups and replay receipts.
+The [v0.3.1 archive](history/roadmap.md#v031--codebase-cleanup) records the completed migration. Keep public player images separate from hardware slot images, Loader references, backups and replay receipts.
 
 ## Comparison with a90bdd8
 
@@ -31,4 +31,4 @@ The [release workflow](releases.md) uses the validated player length when checki
 3. Run the private Loader and playback checks against the same saved inputs. Confirm bad inputs fail and missing private prerequisites are reported. Never publish private files.
 4. Run `./scripts/check.sh` and `./scripts/build-dist.sh --verify` from the repository root. Inspect the commit, dirty flag, every checksum and any skipped checks in `target/dist/manifest.json`.
 
-These checks exercise software and saved data. Physical Nano checks and measured analog results remain separate in the [roadmap](../ROADMAP.md#verified-baseline).
+These checks exercise software and saved data. The [verified baseline](history/roadmap.md#verified-baseline) records the scope of hardware and simulator evidence.

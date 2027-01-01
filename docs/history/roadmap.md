@@ -1,8 +1,41 @@
 # Completed roadmap milestones
 
-[Current roadmap](../../ROADMAP.md) · [Release notes](../../CHANGELOG.md)
+[GitHub Issues](https://github.com/jgennari/OpenDAC/issues) · [Milestones](https://github.com/jgennari/OpenDAC/milestones) · [Release notes](../../CHANGELOG.md)
 
-These checklists describe each release at the time it shipped. Build limits and procedures may have changed since then.
+This archive records completed checks and the scope of their evidence. Build limits and procedures may have changed since these releases.
+
+## Verified baseline
+
+| Area | Evidence and scope |
+| --- | --- |
+| Firmware v0.7.1 | [Split-only player](../verification/split-nano.md#v071-split-only-installation) verified locally and installed on the dev Nano. After USB reset, the installed player reported split startup proof and DAC ID. Playback verification for that installation used Virtual Nano. |
+| USB and desktop v0.7.0 | [Mac USB and three-platform desktop checks](../verification/v070-matrix.md) covered SD file integrity, two DAC endurance runs and a separate active exit on revised firmware. |
+| Digital player v0.6.0 | [Nano controls and File recovery](../verification/v060-controls.md), [playback matrix](../verification/v060-matrix.md) and [linked fault tests](../development/060-core.md) passed within the [archived scope](#v060--digital-player--signal-tool-qualification-on-hw-100). |
+| Diagnostics v0.5.15 | [Physical Nano tests](../verification/v0515-nano.md) covered FLAC, automatic advance, exact 96 kHz EOF, mixed rates, wake and a live tone. [Control latency](../development/0515-controls.md) remains simulator-only. |
+| Menus v0.5.14 | [Host tests and Nano OLED captures](../development/oled-navigation.md#nano-menu-checks) verified menu boundaries, battery visibility, Settings labels and both storage highlights. |
+| Player v0.5.13 | [Virtual Nano gapless transitions](../verification/gapless.md) passed. [Four-bit SD transfers and digital playback](../development/usb-width.md) passed on one Nano and card. |
+| Settings v0.5.12 | [Virtual Nano cold boots](../development/0512-settings.md) verified Fixed, Last Used and Safe. The offline backup passed in-memory updates. |
+| Library v0.5.11 | [Host cache tests and Nano measurements](../development/0511-library.md) cover incremental verification, cached browsing and manual rebuild. |
+| Power v0.5.9 | [Shutdown and timers](../development/059-power.md) passed linked tests. The [USB badge](../development/059-badge.md) and [timer lists](../development/059-settings.md) were checked through the Nano display mirror. |
+| Battery v0.5.8 | [OLED and gauge tests](#v058--battery-and-charging-on-the-echo-nano) passed. [USB bench readings](../development/058-telemetry.md#automatic-gauge-on-hw-100) reproduced FULL. |
+
+[Earlier hardware, simulator and memory evidence](#earlier-verification-evidence)
+
+## v0.7.4 — Equalizer in Settings
+
+- [x] Restored the four Home cards. In Virtual Nano, opening [Settings → Equalizer](../../README.md#local-playback-eq) and going Back restored the same Settings card. [Release notes](../../CHANGELOG.md#v074)
+
+## v0.7.3 — Ten-band parametric EQ for local playback
+
+See the [PEQ plan](../development/073-peq.md) and [build, simulator and Nano results](../verification/v073-peq.md). EQ defaulted to Off and supported edits during playback within the saved volume limit.
+
+- [x] Fit ten stereo filters in the paired build on both release toolchains and recorded memory and refill margins by playback rate.
+- [x] Matched reference PCM and response curves for Peak, Low Shelf and High Shelf. Verified transparent bypass, preamp, Auto headroom and dry/wet transitions.
+- [x] Loaded built-ins and validated internal or SD profiles. Verified recovery of the last saved user copy after interrupted writes.
+- [x] In Virtual Nano, applied a preset, opened all ten inspectors by list and graph, edited, compared, undid and saved. Checked Player and USB status.
+- [x] Verified gain edits for all ten slots in Virtual Nano, including distinct values after reopening slots 02–10.
+- [x] On one Nano, observed ten-band SD playback at 44.1 kHz through edits and empty EQ rescans. Recorded deadlines, underflows and stack use. The first capture failed the OLED health check.
+- [x] On one Nano, rescanned populated SD pages, applied an import, edited, compared and undid at 96 kHz. Checked cut-only clipping against a host reference.
 
 ## v0.7.1 — Firmware size and split decoder
 
@@ -13,7 +46,7 @@ These checklists describe each release at the time it shipped. Build limits and 
 
 ## Completed checks across milestones
 
-These results cover individual checks from the v0.6.0–v0.8.0 plans. The remaining hardware and platform work stays on the [active roadmap](../../ROADMAP.md).
+These results cover individual checks from the v0.6.0–v0.8.0 plans.
 
 - [x] Verify [gapless FLAC, WAV and MP3 transitions](../verification/gapless.md) at matching output rates in Virtual Nano.
 - [x] Verify [OLED navigation while playing and paused](../development/oled-navigation.md) in Virtual Nano. Both FLAC wheel steps took at most 145 ms with zero reported underruns.
@@ -22,7 +55,7 @@ These results cover individual checks from the v0.6.0–v0.8.0 plans. The remain
 
 ## v0.7.0 — USB modes & cross-platform emulator parity
 
-- [x] Measure [USB DAC startup, average packet pacing, drift correction and queue bounds](../verification/v070-matrix.md#first-dac-endurance-attempt) on a physical Mac. Keep the PCM sink separate pending cross-host checks.
+- [x] Measure [USB DAC startup, average packet pacing, drift correction and queue bounds](../verification/v070-matrix.md#first-dac-endurance-attempt) on a physical Mac.
 - [x] Verify [30-minute Mac DAC endurance](../verification/v070-matrix.md#timing-comparison-and-dac-repeat) from two retained snapshots with zero underruns or overflows. Both timed reports missed the Control deadline.
 - [x] Verify [Play exit during active streaming](../verification/v070-matrix.md#active-dac-exit-on-macos) on the fixed Nano. Control returned in 40.542 s including operator time, with zero overflows or underruns.
 - [x] Measure [sustained SD transfers and delayed internal detection](../verification/v070-matrix.md#usb-file-repeat) on macOS. Verify file integrity and automatic cleanup.
@@ -30,7 +63,7 @@ These results cover individual checks from the v0.6.0–v0.8.0 plans. The remain
 
 ## v0.6.0 — Digital player & signal-tool qualification on HW 1.0.0
 
-The [installed candidate](../verification/v060-controls.md#recovery-on-deb193c) recovered after protected SD removal and played the mixed-rate album again. Testing used one Nano, one SD card, macOS and Virtual Nano. [Instrumented and multi-card checks](../../ROADMAP.md#instrumented-player-and-signal-tool-checks) remain required for v0.9.0. Keep headphones and speakers disconnected pending [electrical qualification](../verification/analog-evidence.md). See [completed checks](../history/roadmap.md#completed-checks-across-milestones).
+The [installed candidate](../verification/v060-controls.md#recovery-on-deb193c) recovered after protected SD removal and played the mixed-rate album again. Testing used one Nano, one SD card, macOS and Virtual Nano. See [completed checks](#completed-checks-across-milestones).
 
 ### Timing validation in Virtual Nano
 
@@ -50,12 +83,12 @@ The [installed candidate](../verification/v060-controls.md#recovery-on-deb193c) 
 
 - [x] [Reach exact 96 kHz FLAC EOF](../verification/v060-installed.md#exact-96-khz-end-count) and observe automatic advance in a separate run on one Nano.
 - [x] [Measure Stop, stacks and timing counters](../verification/v060-matrix.md#sd-playback) on MP3, WAV and FLAC. Back to observed phase 4 took 519–668 ms including host overhead.
-- [x] [Verify Core B retirement, shared memory, clock changes and fault recovery under load](../development/060-core.md) in linked Virtual Nano. Physical timing remains a v0.9.0 gate.
+- [x] [Verify Core B retirement, shared memory, clock changes and fault recovery under load](../development/060-core.md) in linked Virtual Nano.
 - [x] [Exercise the standard headphone route](../verification/v060-controls.md#battery-restart-and-repeated-starts) with an empty jack across restart, three explicit FLAC starts and [mixed-rate albums before and after USB recovery](../verification/v060-controls.md#recovery-on-deb193c).
 - [x] [Reach exact EOF under USB and library load](../verification/v060-matrix.md#sd-playback) on 45-second MP3, WAV and FLAC tracks. Reject three malformed headers and recover.
 - [x] [Verify all seven lower MP3 rates](../verification/v060-matrix.md#sd-playback) in mono and stereo. All 14 tracks reached 288,000 output frames at 48 kHz.
 - [x] [Verify DMA visibility, deadlines, retirement and safe halt](../development/060-dma.md) under simulated delays and faults. Continuous append stays disabled.
-- [x] [Verify linked memory, Loader and both full slot images](../verification/v060-controls.md#candidate-and-installation) on `6ab93a0` and [`deb193c`](../verification/v060-controls.md#recovery-on-deb193c). Repeat after firmware changes.
+- [x] [Verify linked memory, Loader and both full slot images](../verification/v060-controls.md#candidate-and-installation) on `6ab93a0` and [`deb193c`](../verification/v060-controls.md#recovery-on-deb193c).
 
 ### Signal tools
 
@@ -73,13 +106,11 @@ The [installed candidate](../verification/v060-controls.md#recovery-on-deb193c) 
 - [x] [Check multiblock reads and writes, SD loss and USB reset observations](../verification/v060-controls.md#recovery-on-deb193c) on one Nano. Read-only recovery passed and all 27 files matched before cleanup.
 - [x] [Compare four-bit reads](../verification/v060-matrix.md#usb-file) with the prior one-bit baseline on this card. Median throughput rose from 2.190 to 4.347 MB/s across builds.
 
-Provisional sustained SD transfer targets are 0.7–1.0 MB/s at Full-Speed, 1.5–2.5 MB/s at High-Speed with one-bit SD and 4–8 MB/s with four-bit SD. Report measured reads and writes separately.
-
 ## v0.5.15 — Nano player diagnostics
 
 - [x] Record and [replay USB Control captures](../verification/player-qualification.md) with private JSON and Markdown reports.
 - [x] Benchmark [control latency](../development/0515-controls.md) in Virtual Nano.
-- [x] Observe [PRF1 counters at 44.1 and 96 kHz, exact 96 kHz EOF, mixed-rate switching and sine controls](../verification/v0515-nano.md) on one physical Nano. Independent timing and electrical qualification remain open.
+- [x] Observe [PRF1 counters at 44.1 and 96 kHz, exact 96 kHz EOF, mixed-rate switching and sine controls](../verification/v0515-nano.md) on one physical Nano.
 
 ## v0.5.14 — Menu navigation and readability
 
@@ -119,7 +150,7 @@ Provisional sustained SD transfer targets are 0.7–1.0 MB/s at Full-Speed, 1.5�
 - [x] [480 Mb/s on HW 1.0.0](../firmware/usb-modes.md#high-speed-bench-on-1b078a1) with 1b078a1. SD read/write 1.319/0.504 MB/s, internal 0.900/0.340 MB/s.
 - [x] Verify [eight-sector SD batches](../development/0513-sd.md#verification) and [File storage counters](../development/0513-hs.md#file-storage-timing) in host tests and linked replay on 2976d76.
 - [x] [Eight-sector hardware bench](../firmware/usb-modes.md#eight-sector-bench-on-2976d76) on 2976d76. SD read/write 1.977/1.267 MB/s, internal 0.895/0.421 MB/s. SD averaged 7.96 sectors per write.
-- [x] Retain the [24-second internal mount delay](../firmware/usb-modes.md#file-transfer-timing) for cards over 64 GiB. Three automatic dual mounts passed at High-Speed. Shorter delays remain untested.
+- [x] Retain the [24-second internal mount delay](../firmware/usb-modes.md#file-transfer-timing) for cards over 64 GiB. Three automatic dual mounts passed at High-Speed with that delay.
 - [x] Verify 8 MiB SHA-256 checksums on both volumes after eject and reconnect at 480 Mb/s.
 
 ## v0.5.12 — Persistent settings
@@ -147,7 +178,7 @@ Provisional sustained SD transfer targets are 0.7–1.0 MB/s at Full-Speed, 1.5�
 - [x] [Fixed battery badge](../development/059-badge.md) keeps the bolt across all USB states. [Timer lists](../development/059-settings.md) distinguish the cursor from the saved value in pixel tests.
 - [x] [Low-battery replay](../development/059-power.md#low-battery) covers sustained low readings, recovery, stale samples and USB attachment. Packet tests check the host write and eject guard.
 - [x] [Linked GPIO2.6 tests](../development/059-latch-sim.md) verify latch release on battery and deferral during USB power, button hold and explicit HID shutdown.
-- [x] [HW 1.0.0 battery shutdown and restart](../development/059-power.md#battery-restart-on-hw-100) returned to Home with a three-second hold and fresh uptime. Rail collapse and drain remain open in v0.9.0.
+- [x] [HW 1.0.0 battery shutdown and restart](../development/059-power.md#battery-restart-on-hw-100) returned to Home with a three-second hold and fresh uptime.
 
 ## v0.5.8 — Battery and charging on the Echo Nano
 
@@ -166,27 +197,27 @@ Provisional sustained SD transfer targets are 0.7–1.0 MB/s at Full-Speed, 1.5�
 - [x] Verify playback, browsing and USB with the optimized linked player.
 - [x] Map [buffer lifetimes](../development/057-lifetimes.md) and exercise successful and failed handoffs.
 - [x] Test a [shorter Core B copy](../development/057-coreb.md) including startup, decode and faults. Keep the verified layout.
-- [x] Check both [unallocated intervals](../development/057-memory.md#sysram0-ownership) through simulated mode changes and recovery. Physical ownership remains open.
+- [x] Check both [unallocated intervals](../development/057-memory.md#sysram0-ownership) through simulated mode changes and recovery.
 
 ## v0.5.6 — USB DAC error states
 
 - [x] Match all [four error designs](../development/056-usb-dac-errors.md) with zero differing simulator pixels.
 - [x] Gate the retry prompt and click on device capability. Hold exits all four states.
-- [x] Verify timeout, retry and resumed stereo playback in the [linked simulator](../firmware/usb-modes.md#dac-error-recovery). Physical OLED verification remains open.
+- [x] Verify timeout, retry and resumed stereo playback in the [linked simulator](../firmware/usb-modes.md#dac-error-recovery).
 
 ## v0.5.5 — USB DAC controls and browser playback reliability
 
 - [x] Match all three [128 × 32 USB DAC screens](../../docs/development/055-ui.md) pixel for pixel. Share Now Playing wheel controls and Volume Limit, and show independent pre-gain meters with peak hold.
-- [x] Check gain ramps, continuous digital output during redraws, stopped streams and return to USB Control in [linked USB replay](../../docs/development/055-audio.md). Physical host and analog checks remain open.
+- [x] Check gain ramps, continuous digital output during redraws, stopped streams and return to USB Control in [linked USB replay](../../docs/development/055-audio.md).
 - [x] Match current FLAC decoder loops and [compare fused execution with single steps](../../docs/development/055-thumb.md).
-- [x] [Measure Chromium playback headroom and queue reserve](../../docs/development/055-browser.md). Require consecutive pre-tag passes with zero underruns and queue gaps on both fixtures.
+- [x] [Measure Chromium playback headroom and queue reserve](../../docs/development/055-browser.md). The release check paired runs with a zero-underrun and zero-gap threshold on both fixtures.
 
 ## v0.5.4 — Library grouping and controls
 
 - [x] Group [artists and albums](../../docs/development/054-groups.md) across catalog windows, including standalone Albums.
 - [x] Read [late Unicode ID3 tags](../../docs/development/054-id3.md) and [fill missing labels](../../docs/development/metadata-coverage.md#v054-catalog-fallbacks). Compare host parser output with 738 source tracks.
 - [x] Reverse Now Playing volume, fill all ten hold bars and keep the [SD pulse moving](../../docs/development/054-controls.md).
-- [x] Use [one player memory layout](../../docs/development/player-recipe.md#player-memory) and retire the experimental index and RAM probes. Keep 20 KiB reserved pending hardware qualification.
+- [x] Use [one player memory layout](../../docs/development/player-recipe.md#player-memory) and retire the experimental index and RAM probes.
 
 ## v0.5.3 — Player controls and library browsing
 
@@ -210,12 +241,12 @@ The local v0.5.2 work shipped in v0.5.3. Public player images remain emulator-on
 [Interface study](https://opendac-nano-study-jg-821.joeygennari.chatgpt.site/) · [Implementation plan](../../docs/development/interface-v051.md) · [Linked comparison](../../docs/verification/interface-v051.md)
 
 - [x] Separate focus and playback in a [three-row sliding browser](../../docs/development/051-browser.md). Show the parent, active track and distinguishing title suffixes across page changes.
-- [x] Show [queue metadata, clocks and volume limits](../../docs/development/051-listening.md) with a fixed playback icon. Defer meters pending profiling.
+- [x] Show [queue metadata, clocks and volume limits](../../docs/development/051-listening.md) with a fixed playback icon.
 - [x] Preview [wheel holds](../../docs/development/051-input.md), pause on wake and clarify [media recovery, signal controls and USB File exit](../../docs/development/051-recovery.md).
 
 ## v0.5.0 — Unified single-binary firmware
 
-Run the exact same 192 KiB player binary in the emulator and on HW 1.0.0. Drop the 152 KiB vs. 192 KiB split, legacy emulator import compatibility and separate "virtual firmware" code paths; preserve `docs/history/` as an archive of earlier trials.
+The release used the same 192 KiB player binary in the emulator and on HW 1.0.0. It retired the 152 KiB layout, legacy emulator imports and separate virtual firmware paths.
 
 - [x] **Emulator readiness (`thumb/` and `sim/src/nano/`):** Implement Cortex-M3 `WFI` (`0xbf30`) sleep/wake in [thumb/src/cpu.rs](../../thumb/src/cpu.rs) and host-side spin-loop fast-forwarding in [sim/src/nano/bus.rs](../../sim/src/nano/bus.rs) for SysTick wait loops, Core B mailbox polls and Core A idle loops. Remove the `0x5001_0ff0` (`virtual_wait`) and `0x5001_0ff4` (`PANEL_SHIFT`) paravirtual registers and 152 KiB legacy import paths from `sim/src/nano/`. Verify the unmodified hardware ELF runs with real bit-banged GPIO0 OLED I²C and zero audio underruns in desktop tests (`sim/tests/dual_core.rs`, `sim/tests/nano_endurance.rs`) and Chromium WASM (`scripts/web-smoke.sh`).
 - [x] **Remove all virtual-only firmware paths (`board/`):** Delete `virtual_nano_irq`, `OPENDAC_VIRTUAL_NANO_IRQ`, `virtual_wait`, `PANEL_SHIFT`, `board/src/bin/player/memory.rs`, `burst = 16` and every `cfg!(virtual_nano_irq)` divergence across `board/src/decode_core.rs`, `board/src/decode_core/boot.rs`, [board/src/panel_bus.rs](../../board/src/panel_bus.rs), [board/src/bin/player.rs](../../board/src/bin/player.rs), `board/src/bin/player/media.rs`, `board/src/bin/player/native.rs`, `board/src/bin/player/native/render.rs`, `board/src/bin/player/native_output/io.rs`, `board/src/bin/player/size.rs` and [board/build.rs](../../board/build.rs) (including `-Oz` special-casing on `pvmp3_framedecoder.cpp` and `LAYOUT_STOCK_WINDOW`).
@@ -224,7 +255,7 @@ Run the exact same 192 KiB player binary in the emulator and on HW 1.0.0. Drop t
 
 ## v0.4.0 — Pre-v1 firmware hardening
 
-The [unloaded HW 1.0.0 playback check](../../docs/verification/v040-nano.md) passed. Broader hardware and analog qualification remain open.
+The [unloaded HW 1.0.0 playback check](../../docs/verification/v040-nano.md) passed.
 
 - [x] Capture crash state in SRAM, attempt DMA halt and codec mute, and support [USB read and clear after warm restart](../../docs/verification/crash.md). Audit both linked ELFs for panic paths.
 - [x] Use one [session owner](../../docs/verification/session.md) for Music, Tools, USB modes, remount and quiescence. Block further use after unverified teardown.
@@ -251,7 +282,7 @@ The [unloaded HW 1.0.0 playback check](../../docs/verification/v040-nano.md) pas
 
 ## v0.3.1 — Codebase cleanup
 
-Track the [migration and verification evidence](../../docs/cleanup.md). Preserve playback behavior, recovery inputs and the boundary between public and private artifacts.
+The [migration and verification evidence](../cleanup.md) records the playback regressions checked, the recovery inputs used and which artifacts were public.
 
 - [x] Record [baseline builds and regression results](../../docs/cleanup.md#comparison-with-a90bdd8).
 - [x] Verify [release archives](../../docs/verification/player-archive.md) in Rust.
@@ -268,12 +299,12 @@ Track the [migration and verification evidence](../../docs/cleanup.md). Preserve
 
 | Area | Evidence and scope |
 | --- | --- |
-| Player layout | [224 KiB image and 220 KiB mirror](../firmware/memory-map.md) passed [unloaded digital playback and rollback](../development/rx224.md) on one Nano. Battery cold boot and early-crash recovery remain open. |
+| Player layout | [224 KiB image and 220 KiB mirror](../firmware/memory-map.md) passed [unloaded digital playback and rollback](../development/rx224.md) on one Nano. |
 | Memory v0.5.7 | [Local build](../development/057-memory.md) recovered 480 bytes before the startup page. [Linked handoffs](../development/057-lifetimes.md) passed. That release retained its original mirror. |
-| Library heading | [Host tests](../development/music.md#waiting-for-storage) verify both preview paths restore the heading on click during a pending read. Physical OLED check pending. |
+| Library heading | [Host tests](../development/music.md#waiting-for-storage) verify both preview paths restore the heading on click during a pending read. |
 | Unified player v0.5.0 | [Desktop and staged web playback](../simulator/virtual-nano-dual-core.md#local-timing-checks) use the same 192 KiB IRQ player image as the Nano. The emulator models WFI sleep, loop/delay fusion, and bit-banged GPIO0 OLED I²C with zero audio underruns. |
 | Library | [Read-only FAT32 paging and early play](../firmware/board-library.md#browser-and-playback-limits), [single-row navigation](../history/top-button-navigation.md), [bounded WAV tags](../../src/metadata/tests.rs) and [artist, album and track ordering](../../board/src/library/player/compact.rs) work within [catalog limits](../history/large-card.md). |
 | Playback | [Core B decodes FLAC and MP3, Core A feeds WAV](../history/engine-verification.md). Linked tests cover [PCM and EOF](../../sim/tests/dual_core.rs), [album advance, Stop and card recovery](../../sim/tests/nano_endurance.rs). |
-| USB DAC v0.5.6 | [Four error frames](../development/056-usb-dac-errors.md) and [timeout recovery](../firmware/usb-modes.md#dac-error-recovery) passed in simulation. [Simulator frames](../development/055-ui.md) and [linked USB replay](../development/055-audio.md) cover controls, meters and digital output. Physical host compatibility and analog output remain open. |
+| USB DAC v0.5.6 | [Four error frames](../development/056-usb-dac-errors.md) and [timeout recovery](../firmware/usb-modes.md#dac-error-recovery) passed in simulation. [Simulator frames](../development/055-ui.md) and [linked USB replay](../development/055-audio.md) cover controls, meters and digital output. |
 | Nano hardware | The [v0.5.6 unloaded retest](../verification/v056-nano.md) reached 96 kHz EOF on the affected Nano without underruns or cleanup errors. Earlier builds passed [sustained SD playback](../firmware/player-stop.md#sustained-sd-playback-result) and [repeated digital 88.2/96 kHz EOF and restart](../firmware/audio-engine.md#same-boot-hardware-results). [v0.2.7 fixed unmute](../firmware/hardware-player-build.md#v027-unmute-timing) and passed short 96 kHz starts and Stops. The [unloaded v0.4.0 playback check](../verification/v040-nano.md) passed on HW 1.0.0. |
 | Signal tools | [Muted waveform, edit and pause tests](../firmware/stream.md) passed on hardware. The [unloaded two-channel gain sweep](../verification/measure-tone.md#unloaded-full-scale-pcm-results) used a private bench image. |

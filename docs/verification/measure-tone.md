@@ -1,6 +1,6 @@
 # Verify and measure a stereo scope capture
 
-`opendac-xtask measure-tone` analyzes a saved capture for [signal tool qualification](../../ROADMAP.md#instrumented-player-and-signal-tool-checks). The verification below uses synthetic waveforms. Objective 4 carries forward electrical qualification and measurement of both channels. [Analog evidence](analog-evidence.md)
+`opendac-xtask measure-tone` analyzes a saved capture for [signal tool qualification](analog-evidence.md). The verification below uses synthetic waveforms. See [GitHub Milestones](https://github.com/jgennari/OpenDAC/milestones) for current qualification work.
 
 <a id="generate-the-v026-stimuli"></a>
 

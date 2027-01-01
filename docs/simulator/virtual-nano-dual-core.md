@@ -1,6 +1,6 @@
 # Virtual Nano dual-core firmware
 
-Virtual Nano and the staged OpenDAC.io site load the exact same 224 KiB `audio-engine-output-irq` RX image used on Echo Nano HW 1.0.0. The shared Rust simulator runs both guest cores on one timeline, produces guest wire PCM and admits audible host output. The [roadmap](../../ROADMAP.md#verified-baseline) summarizes the verified baseline and remaining work.
+Virtual Nano and the staged OpenDAC.io site load the exact same 224 KiB `audio-engine-output-irq` RX image used on Echo Nano HW 1.0.0. The shared Rust simulator runs both guest cores on one timeline, produces guest wire PCM and admits audible host output. The [verified baseline](../history/roadmap.md#verified-baseline) summarizes the qualification evidence.
 
 ## Implemented status
 
@@ -53,7 +53,7 @@ That last spike used simple 4:1 instruction scheduling, a separate CAL SysTick a
 
 Core A runs menu, FAT/SD, the compressed I/O client, PCM render and transport ownership. Core B runs the linked FLAC and MP3 decoders and exchanges compressed requests and PCM through the shared mailbox. WAV takes the Core A PCM path. The shared `audio-engine-output-irq` feature gates these paths; the emulator and physical hardware run the exact same unified memory layout. Source admission stays part of the cutover and is exercised against the IRQ build's actual admission rules. [Media selection](../../board/src/bin/player/media.rs) · [Mailbox](../../board/src/decode_core.rs)
 
-The original estimates are retained in engineer-days for one implementer. The status table links the offline checks for each milestone. See the roadmap for release readiness.
+The original estimates are retained in engineer-days for one implementer. The status table links the offline checks for each milestone. See [GitHub Milestones](https://github.com/jgennari/OpenDAC/milestones) for release readiness.
 
 | Milestone | Implementation and exit criteria | Estimate |
 | --- | --- | --- |

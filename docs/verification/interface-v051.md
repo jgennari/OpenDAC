@@ -42,4 +42,4 @@ The [sustained FLAC replay](../../sim/tests/nano_sustained.rs) exposed a 44.1 kH
 
 ## Open evidence
 
-No first-time listener participated. Measure wrong turns, recognition of the active song and time to audio with a new listener on both versions. Physical OLED legibility, input capture, battery draw and analog output remain unmeasured. Stereo meters are deferred. See the [roadmap](../../ROADMAP.md).
+No first-time listener participated. Measure wrong turns, recognition of the active song and time to audio with a new listener on both versions. Physical OLED legibility, input capture, battery draw and analog output remain unmeasured. Stereo meters are deferred. See [GitHub Issues](https://github.com/jgennari/OpenDAC/issues) for follow-up.
