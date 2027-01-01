@@ -342,7 +342,7 @@ fn built_in_row(index: usize) -> Row {
 }
 
 impl Equalizer {
-    /// Install the validated startup selection and expose the Home Sound card.
+    /// Install the validated startup selection and expose Equalizer in Settings.
     /// Preserve a missing source's identity with processing off until recovery.
     pub fn restore(&mut self, row: Option<Preset>, enabled: bool, policy: Policy) {
         self.available = true;
@@ -1339,18 +1339,46 @@ mod tests {
     }
 
     #[test]
-    fn nano_sound_returns_to_same_home_card() {
+    fn nano_equalizer_returns_to_its_settings_card_after_clean_and_dirty_exit() {
+        use super::super::{EQUALIZER_SETTING, Page};
+
         let mut ui = Ui::nano();
+        ui.enable_music();
         ui.equalizer().restore(None, false, Policy::Manual);
-        ui.input(Event::Rotate(1));
-        assert_eq!(ui.home_item(), super::super::HomeItem::Sound);
+        let preferences = ui.settings_bytes();
+        ui.input(Event::Rotate(i32::MAX));
         ui.input(Event::Select);
+        ui.input(Event::Rotate(6));
+        assert_eq!((ui.page, ui.setting), (Page::Settings, EQUALIZER_SETTING));
+        let mut settings = Framebuffer::default();
+        ui.render(&mut settings);
+
+        ui.input(Event::WheelClick);
+        assert!(ui.equalizer_open());
         assert!(ui.music_playback_open());
-        let mut frame = Framebuffer::default();
-        ui.render(&mut frame);
-        assert!(frame.pixel(0, 25));
+        let mut equalizer = Framebuffer::default();
+        ui.render(&mut equalizer);
+        assert!(equalizer.pixel(0, 25));
         ui.input(Event::WheelHold);
-        assert_eq!(ui.home_item(), super::super::HomeItem::Sound);
+        assert_eq!((ui.page, ui.setting), (Page::Settings, EQUALIZER_SETTING));
+
+        ui.input(Event::WheelClick);
+        ui.peq.draft.preamp = -37;
+        ui.input(Event::WheelHold);
+        assert_eq!(ui.peq.screen, Screen::Prompt);
+        ui.input(Event::WheelClick);
+        assert!(ui.equalizer_open());
+        assert!(ui.peq.dirty());
+        ui.input(Event::WheelHold);
+        ui.input(Event::Rotate(1));
+        ui.input(Event::WheelClick);
+        assert_eq!((ui.page, ui.setting), (Page::Settings, EQUALIZER_SETTING));
+        assert!(!ui.peq.dirty());
+        assert_eq!(ui.settings_bytes(), preferences);
+        assert!(!ui.take_rebuild_library());
+        let mut returned = Framebuffer::default();
+        ui.render(&mut returned);
+        assert_eq!(returned, settings);
     }
 
     #[test]

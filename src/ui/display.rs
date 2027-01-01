@@ -571,23 +571,22 @@ fn home_serviced(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
 fn home_labels(ui: &Ui) -> (&'static [u8], &[u8], Icon) {
     match ui.home_item() {
         HomeItem::Player => (b"PLAYER", player_subtitle(ui), Icon::Note),
-        HomeItem::Sound => (
-            b"SOUND",
-            if ui.peq.enabled {
-                peq::trimmed(&ui.peq.active.name)
-            } else {
-                b"EQ OFF"
-            },
-            Icon::Sliders,
-        ),
         HomeItem::Tools => (b"TOOLS", b"TEST SIGNALS", Icon::Wave),
         HomeItem::Usb => (b"USB", b"CONNECT HOST", Icon::Usb),
         HomeItem::Settings => (b"SETTINGS", b"PREFERENCES", Icon::Sliders),
     }
 }
 
-fn settings_labels<'a>(ui: &Ui, buffer: &'a mut [u8]) -> (&'static [u8], &'a [u8], Icon) {
-    if ui.setting == super::REBUILD_LIBRARY {
+fn settings_labels<'a>(ui: &'a Ui, buffer: &'a mut [u8]) -> (&'static [u8], &'a [u8], Icon) {
+    if ui.peq.available && ui.setting == super::EQUALIZER_SETTING {
+        let subtitle = if ui.peq.enabled {
+            peq::trimmed(&ui.peq.active.name)
+        } else {
+            b"EQ OFF"
+        };
+        return (b"EQUALIZER", subtitle, Icon::Sliders);
+    }
+    if ui.setting == ui.rebuild_library_setting() {
         let subtitle: &[u8] = if ui.rebuild_accepted {
             b"REQUEST ACCEPTED"
         } else {

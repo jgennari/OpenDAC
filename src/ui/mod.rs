@@ -120,7 +120,6 @@ enum LiveTool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HomeItem {
     Player,
-    Sound,
     Tools,
     Usb,
     Settings,
@@ -140,7 +139,7 @@ const SETTINGS: &[(&[u8], &[&[u8]])] = &[
 
 const STARTUP_VOLUME: usize = 4;
 const FIXED_VOLUME: usize = 5;
-const REBUILD_LIBRARY: usize = SETTINGS.len();
+const EQUALIZER_SETTING: usize = SETTINGS.len();
 const SAFE_VOLUME: u8 = 15;
 
 #[derive(Clone, Copy)]
@@ -288,7 +287,7 @@ impl Default for Ui {
         Self {
             music: music::Music::default(),
             peq: peq::Equalizer::default(),
-            peq_return: Page::Home,
+            peq_return: Page::Settings,
             nano: false,
             page: Page::Home,
             home_index: 0,
@@ -354,8 +353,12 @@ impl Ui {
 
     /// Open PEQ over a local caller. Signal tools and USB keep their own controls.
     pub fn open_equalizer(&mut self) -> bool {
-        if !self.peq.available || !matches!(self.page, Page::Home | Page::Tool(Tool::Music)) {
+        if !self.peq.available || !matches!(self.page, Page::Settings | Page::Tool(Tool::Music)) {
             return false;
+        }
+        if self.page == Page::Settings {
+            self.setting = EQUALIZER_SETTING;
+            self.rebuild_accepted = false;
         }
         self.peq_return = self.page;
         self.page = Page::Equalizer;
@@ -500,7 +503,6 @@ impl Ui {
         match self.page {
             Page::Home => match self.home_item() {
                 HomeItem::Player => Tool::Music,
-                HomeItem::Sound => Tool::Screen,
                 HomeItem::Tools => Tool::Tone,
                 HomeItem::Usb => Tool::Usb,
                 HomeItem::Settings => Tool::Screen,
@@ -514,18 +516,12 @@ impl Ui {
     }
 
     fn home_len(&self) -> usize {
-        3 + usize::from(self.usb.enabled) + usize::from(self.peq.available)
+        3 + usize::from(self.usb.enabled)
     }
 
     fn home_item(&self) -> HomeItem {
-        if self.peq.available && self.home_index == 1 {
-            return HomeItem::Sound;
-        }
-        match self
-            .home_index
-            .saturating_sub(usize::from(self.peq.available))
-        {
-            _ if self.home_index == 0 => HomeItem::Player,
+        match self.home_index {
+            0 => HomeItem::Player,
             1 => HomeItem::Tools,
             2 if self.usb.enabled => HomeItem::Usb,
             _ => HomeItem::Settings,
@@ -540,10 +536,16 @@ impl Ui {
 
     fn settings_len(&self) -> usize {
         if self.music.standalone.is_some() {
-            REBUILD_LIBRARY + 1
+            self.rebuild_library_setting() + 1
+        } else if self.peq.available {
+            EQUALIZER_SETTING + 1
         } else {
             2
         }
+    }
+
+    fn rebuild_library_setting(&self) -> usize {
+        SETTINGS.len() + usize::from(self.peq.available)
     }
 
     /// Publish battery observations without waking the display or changing navigation.
@@ -669,11 +671,16 @@ impl Ui {
         match (self.page, event) {
             (Page::Settings, Event::Rotate(steps)) => {
                 self.setting = offset_index(self.setting, steps, self.settings_len());
-                self.rebuild_accepted &= self.setting == REBUILD_LIBRARY;
+                self.rebuild_accepted &= self.setting == self.rebuild_library_setting();
             }
-            (Page::Settings, Event::Select) if self.setting == REBUILD_LIBRARY => {
+            (Page::Settings, Event::Select) if self.setting == self.rebuild_library_setting() => {
                 self.rebuild_pending = true;
                 self.rebuild_accepted = true;
+            }
+            (Page::Settings, Event::Select)
+                if self.peq.available && self.setting == EQUALIZER_SETTING =>
+            {
+                self.open_equalizer();
             }
             (Page::Settings, Event::Select) => {
                 self.setting_edit = self.setting_value();
@@ -996,12 +1003,9 @@ impl Ui {
                     Event::Select | Event::Play if self.home_item() == HomeItem::Player => {
                         self.music_input(event);
                     }
-                    Event::Select if self.home_item() == HomeItem::Sound => {
-                        self.open_equalizer();
-                    }
                     Event::Select => {
                         self.page = match self.home_item() {
-                            HomeItem::Player | HomeItem::Sound => unreachable!(),
+                            HomeItem::Player => unreachable!(),
                             HomeItem::Tools => Page::Tools,
                             HomeItem::Usb => Page::Tool(Tool::Usb),
                             HomeItem::Settings => Page::Settings,

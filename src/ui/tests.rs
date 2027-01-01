@@ -2832,7 +2832,7 @@ fn usb_dac_peq_enabled_shows_skip_without_changing_status_meters_or_exit() {
             },
             ..EngineState::default()
         }));
-        for event in [Rotate(3), Select, Rotate(1), Select] {
+        for event in [Rotate(2), Select, Rotate(1), Select] {
             ui.nano_input(event);
         }
         assert_eq!(ui.take_usb_request(), Some(UsbMode::Dac));
@@ -3085,8 +3085,8 @@ fn nano_settings_stage_cards_editors_and_scrolling_rebuild_title() {
     assert_eq!(ui.page, Page::EditSetting);
     assert!(ui.stage_navigation());
     ui.input(Back);
-    ui.input(Rotate(REBUILD_LIBRARY as i32));
-    assert_eq!(ui.setting, REBUILD_LIBRARY);
+    ui.input(Rotate(ui.rebuild_library_setting() as i32));
+    assert_eq!(ui.setting, ui.rebuild_library_setting());
     assert!(ui.stage_navigation());
 
     let prefix = b"REBUILD LI";
@@ -3124,12 +3124,49 @@ fn nano_settings_stage_cards_editors_and_scrolling_rebuild_title() {
 }
 
 #[test]
+fn peq_availability_preserves_every_home_card() {
+    for usb in [false, true] {
+        let mut baseline = Ui::nano();
+        let mut with_peq = Ui::nano();
+        if usb {
+            baseline.enable_usb();
+            with_peq.enable_usb();
+        }
+        with_peq
+            .equalizer()
+            .restore(None, false, peq::Policy::Manual);
+        assert!(!with_peq.open_equalizer());
+        assert_eq!(with_peq.home_len(), baseline.home_len());
+        for index in 0..baseline.home_len() {
+            assert_eq!((baseline.home_index, with_peq.home_index), (index, index));
+            assert_eq!(with_peq.home_item(), baseline.home_item());
+            let mut before = Framebuffer::default();
+            let mut after = Framebuffer::default();
+            baseline.render(&mut before);
+            with_peq.render(&mut after);
+            assert_eq!(before, after);
+            baseline.nano_input(Next);
+            with_peq.nano_input(Next);
+        }
+    }
+}
+
+#[test]
 fn settings_rebuild_library_queues_once_and_acknowledges_click() {
-    for mut ui in [Ui::nano(), Ui::default()] {
+    for (mut ui, peq_available) in [
+        (Ui::nano(), false),
+        (Ui::nano(), true),
+        (Ui::default(), false),
+    ] {
         ui.enable_music();
+        if peq_available {
+            ui.equalizer().restore(None, false, peq::Policy::Manual);
+        }
         focus_timeout(&mut ui);
-        ui.input(Rotate(REBUILD_LIBRARY as i32));
-        assert_eq!(ui.setting, REBUILD_LIBRARY);
+        let rebuild = 6 + usize::from(peq_available);
+        assert_eq!(ui.settings_len(), rebuild + 1);
+        ui.input(Rotate(rebuild as i32));
+        assert_eq!(ui.setting, rebuild);
         assert_eq!(ui.nav_scroll_changed("", 2), ui.nano);
         assert!(!ui.take_rebuild_library());
         let mut prompt = Framebuffer::default();
