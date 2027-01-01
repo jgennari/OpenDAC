@@ -314,7 +314,7 @@ async function smoke(page, url, errors, fixtures) {
     }
 
     const fourCardHome = await homeReference('../src/ui/display/reference/battery-home.mono');
-    const v073Home = await homeReference('../sim/tests/fixtures/v073-battery-home.mono');
+    const v073Home = await homeReference('../src/ui/display/reference/battery-home-sound.mono');
     const expectedHomes = release ? [release === 'v0.7.3' ? v073Home : fourCardHome]
         : checkSettingsEq ? [fourCardHome] : [fourCardHome, v073Home];
     const traces = new Set();

@@ -141,7 +141,7 @@ fn desktop_release_player_import_rollback_restore() {
         ..Default::default()
     });
     ui.render(&mut battery_home);
-    let v073 = include_bytes!("../tests/fixtures/v073-battery-home.mono");
+    let v073 = include_bytes!("../../src/ui/display/reference/battery-home-sound.mono");
     let v073_home = opendac::device_protocol::framebuffer(&std::array::from_fn(|index| {
         let x = index % 128;
         let page = index / 128;
