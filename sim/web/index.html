@@ -78,7 +78,9 @@
             </div>
             <button id="firmware-run" type="button" disabled>Run</button>
             <button id="firmware-restart" type="button" disabled>Restart</button>
+            <button id="installer-launch" type="button" aria-describedby="installer-help" disabled>Install on Nano</button>
           </div>
+          <p id="installer-help">Installation needs a verified website release and WebUSB in desktop Chrome or Edge. Your OS may require a compatible USB driver or USB permissions.</p>
           <output id="firmware-import-status" class="firmware-status" aria-live="polite"></output>
           <output id="firmware-error" class="firmware-status firmware-error" role="alert"></output>
         </div>
@@ -99,6 +101,62 @@
       </div>
     </section>
   </main>
+
+  <dialog id="installer-dialog" class="installer" aria-labelledby="installer-title">
+    <header class="installer-header">
+      <div>
+        <h2 id="installer-title" tabindex="-1">Install on Echo Nano</h2>
+        <p id="installer-version"></p>
+      </div>
+      <button id="installer-close" type="button">Close</button>
+    </header>
+    <div class="installer-body">
+      <section id="installer-intro" aria-labelledby="installer-prep-title">
+        <p class="installer-warning"><strong>Experimental firmware can brick your Nano.</strong> Electrical behavior with headphones or other loads attached and recovery from crashes are unverified. OpenDAC is unaffiliated with FiiO and SNOWSKY.</p>
+        <h3 id="installer-prep-title">Enter USB Loader mode</h3>
+        <ol>
+          <li>For a first install, check the Nano’s About screen for <strong>HW 1.0.0</strong> and <strong>stock SW 1.6.0</strong>. This installer requires matching stock slot contents. To restore, have the original backup from this exact Nano ready.</li>
+          <li>Charge the Nano and leave its audio jack empty. If it is mounted over USB, eject both drives, then unplug USB and power off the Nano.</li>
+          <li>With the buttons facing up and the wheel on the left, hold the right end of the rocker farthest from the wheel while plugging in USB. Release the rocker once connected.</li>
+          <li>Select <strong>Connect and back up</strong> and choose your Nano in the USB picker. Your OS may require a compatible USB driver or USB permissions.</li>
+        </ol>
+        <button id="installer-connect" class="installer-primary" type="button">Connect and back up</button>
+      </section>
+      <section id="installer-backup" aria-labelledby="installer-backup-title" hidden>
+        <h3 id="installer-backup-title" tabindex="-1">Keep your original backup</h3>
+        <p id="installer-backup-help"></p>
+        <button id="installer-download" type="button">Download raw backup (22 MiB)</button>
+        <div class="installer-file">
+          <label for="installer-file">Select the saved original backup</label>
+          <input id="installer-file" type="file" aria-describedby="installer-backup-help" disabled>
+        </div>
+        <fieldset class="installer-confirm">
+          <legend>Confirm before writing</legend>
+          <label><input id="installer-confirm-hardware" type="checkbox" disabled> I confirmed this Nano is HW 1.0.0.</label>
+          <label><input id="installer-confirm-risk" type="checkbox" disabled> I accept the risk of an unusable device and confirm that the audio jack is empty.</label>
+        </fieldset>
+        <button id="installer-apply" class="installer-primary" type="button" disabled>Install OpenDAC</button>
+      </section>
+      <section id="installer-boot" aria-labelledby="installer-boot-title" hidden>
+        <h3 id="installer-boot-title" tabindex="-1">Check the Nano’s boot</h3>
+        <p id="installer-boot-help"></p>
+        <p>Check the Nano’s screen for the expected firmware. Keep the audio jack empty.</p>
+        <p id="installer-reconnect-help" hidden>If the Nano stays in Loader mode, reconnect and request a second restart.</p>
+        <div class="installer-actions">
+          <button id="installer-restart" class="installer-primary" type="button">Restart Nano</button>
+          <button id="installer-reconnect" type="button" hidden>Reconnect and restart Nano</button>
+        </div>
+      </section>
+      <div id="installer-operation" class="installer-operation" hidden>
+        <label id="installer-progress-label" tabindex="-1" aria-live="polite" for="installer-progress">Working…</label>
+        <progress id="installer-progress" max="1"></progress>
+        <p id="installer-write-help" hidden>Keep USB connected and leave this tab open until verification finishes.</p>
+      </div>
+      <p id="installer-status" class="installer-status" role="status"></p>
+      <p id="installer-error" class="installer-error" role="alert"></p>
+      <p class="installer-docs"><a href="https://github.com/jgennari/OpenDAC/blob/main/docs/deploy.md" target="_blank" rel="noopener">Deployment and recovery guide (opens in a new tab)</a></p>
+    </div>
+  </dialog>
 
   <footer class="site-footer wrap">
     <p><strong>OpenDAC</strong> <span>Independent of FiiO and SNOWSKY.</span> <a href="./THIRD_PARTY_NOTICES.txt">Open source notices</a></p>

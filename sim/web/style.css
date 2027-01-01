@@ -449,3 +449,181 @@ kbd {
     flex-basis: 100%;
   }
 }
+
+.installer {
+  width: min(36rem, calc(100% - 1.5rem));
+  max-height: calc(100% - 1.5rem);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1.25rem 4rem #14191d55;
+}
+
+.installer::backdrop {
+  background: #14191dbb;
+}
+
+.installer-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem clamp(0.85rem, 4vw, 1.5rem);
+  background: var(--panel);
+  color: white;
+}
+
+.installer-header h2 {
+  font-size: clamp(1.15rem, 5vw, 1.6rem);
+  line-height: 1.2;
+}
+
+.installer-header p {
+  margin-top: 0.25rem;
+  color: #f3c0b1;
+  font: 0.875rem/1.5 var(--mono);
+}
+
+.installer-body {
+  padding: 1rem clamp(0.85rem, 4vw, 1.5rem) 1.25rem;
+  font-size: 0.925rem;
+  overflow-wrap: anywhere;
+}
+
+.installer h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+.installer p + p,
+.installer li + li {
+  margin-top: 0.5rem;
+}
+
+.installer ol {
+  margin-block: 0.5rem 1rem;
+  padding-inline-start: 1.4rem;
+}
+
+.installer-warning,
+.installer-error:not(:empty) {
+  padding: 0.75rem;
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 0.3rem;
+  background: #f8e6df;
+  color: #752918;
+}
+
+.installer-warning {
+  margin-bottom: 1rem;
+}
+
+.installer button,
+.installer input::file-selector-button {
+  min-height: 2.75rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid #adaaa1;
+  border-radius: 0.45rem;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 650;
+}
+
+.installer button:not(:disabled),
+.installer input:not(:disabled)::file-selector-button {
+  cursor: pointer;
+}
+
+.installer button:hover:not(:disabled),
+.installer input:not(:disabled)::file-selector-button:hover {
+  background: #ebe8df;
+}
+
+.installer button.installer-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: white;
+}
+
+.installer button.installer-primary:hover:not(:disabled) {
+  background: #842b1d;
+}
+
+.installer button:disabled,
+.installer input:disabled::file-selector-button {
+  border-color: var(--line);
+  background: #e8e5dc;
+  color: var(--muted);
+}
+
+.installer-header :focus-visible {
+  outline-color: #ff9b7e;
+}
+
+.installer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.installer-actions,
+.installer-operation,
+.installer-status:not(:empty),
+.installer-error:not(:empty),
+.installer-docs,
+.installer-file,
+#installer-download {
+  margin-top: 0.85rem;
+}
+
+.installer-file label,
+.installer-file input,
+.installer progress {
+  display: block;
+}
+
+.installer-file input {
+  width: 100%;
+  margin-top: 0.25rem;
+  font: inherit;
+}
+
+.installer-confirm {
+  min-width: 0;
+  margin: 0.85rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.45rem;
+}
+
+.installer-confirm label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding-block: 0.4rem;
+}
+
+.installer-confirm input {
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.installer progress {
+  width: 100%;
+  height: 0.7rem;
+  margin-top: 0.3rem;
+  accent-color: var(--accent);
+}
+
+.installer-docs {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.85rem;
+}
