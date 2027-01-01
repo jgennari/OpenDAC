@@ -13,7 +13,9 @@ Omit `--agent` and `--model` to inherit the parent session's defaults, or overri
 
 ## Feature tracking
 
-Read [ROADMAP.md](ROADMAP.md) on `main` for current priorities and open work. Make all roadmap edits and commits in the `main` worktree. After integrating a feature into `main`, the parent agent updates the roadmap with verified results. Keep entries short and link detailed evidence in `docs/`. Distinguish simulator results, digital hardware checks and measured analog output.
+Use [GitHub Issues](https://github.com/jgennari/OpenDAC/issues) for active work and [Milestones](https://github.com/jgennari/OpenDAC/milestones) for scope and priorities. Search existing issues and [Discussions](https://github.com/jgennari/OpenDAC/discussions) before proposing new work. Use Ideas for proposals and Q&A for support. Link agreed work to an issue with acceptance checks. Use the existing labels, including `qualification`, `needs-hardware` and `needs-equipment` where applicable.
+
+Reference the issue in the PR. After integration, record the commit and test evidence on the issue and close it only when the acceptance checks pass. Keep detailed procedures and results in `docs/` and shipped changes in [CHANGELOG.md](CHANGELOG.md). Distinguish simulator results, digital hardware checks and measured analog output. Keep open measurement work in Issues across releases.
 
 ## Developer documentation
 
@@ -44,7 +46,7 @@ Run from the repository root before handoff. Choose one build.
 
 The build atomically replaces `target/dist/`. Never copy files into it manually. Check `target/dist/manifest.json` for the commit, dirty state, checksums, verification status and skipped private checks. A failed build leaves the previous bundle in place. See the [build map](docs/build-map.md#local-build-output).
 
-For physical installs, follow the [bench deployment](docs/deploy.md) and [recovery](docs/recovery.md) procedures. Keep the flashable `.candidate`, `--bench-gain` builds and replay receipt private. The public raw `.bin` player download is for the emulator until v1.0.0 hardware qualification.
+For physical installs, follow the [bench deployment](docs/deploy.md) and [recovery](docs/recovery.md) procedures. Keep the flashable `.candidate`, `--bench-gain` builds and replay receipt private. The ODP1 player is always for Virtual Nano. Never use it as a physical slot image.
 
 ## GitHub releases
 

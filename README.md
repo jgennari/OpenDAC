@@ -8,7 +8,7 @@ OpenDAC is Rust firmware for the **FiiO SNOWSKY Echo Nano**. The Nano uses a [Ro
 
 [Player screens](#player-screens) · [Local playback EQ](#local-playback-eq) · [Hardware interface guide](docs/simulator/interface.md) · [Design study comparisons](docs/development/052-review.md#frame-comparisons)
 
-[Firmware roadmap](ROADMAP.md) · [Live Signal Tools](docs/firmware/live-tools.md) · [Explore the signals](docs/development/audio.md) · [See the hardware results](#on-the-nano)
+[Milestones](https://github.com/jgennari/OpenDAC/milestones) · [Issues](https://github.com/jgennari/OpenDAC/issues) · [Discussions](https://github.com/jgennari/OpenDAC/discussions) · [Live Signal Tools](docs/firmware/live-tools.md) · [Explore the signals](docs/development/audio.md) · [See the hardware results](#on-the-nano)
 
 ## Player screens
 
@@ -86,11 +86,13 @@ No music handy? Turn your computer volume down, open **Tools → Sine Tone** and
 
 ## Contribute
 
+Browse [milestones](https://github.com/jgennari/OpenDAC/milestones) to see planned work. Use [Ideas](https://github.com/jgennari/OpenDAC/discussions/categories/ideas) for proposals and [Q&A](https://github.com/jgennari/OpenDAC/discussions/categories/q-a) for help. Once a proposal has a concrete outcome and a way to test it, open an issue and link the discussion.
+
 Found a track that skips or a title that looks wrong? [Open an issue](https://github.com/jgennari/OpenDAC/issues/new) with the firmware version, emulator or device, steps to reproduce and what you expected. For playback bugs, include the file format and sample rate. For 96 kHz FLAC, [replay a local track](docs/verification/rollover.md#high-rate-playback-with-low-pcm-reserve) and compare every digital sample.
 
-To send a change upstream, [fork OpenDAC](https://github.com/jgennari/OpenDAC/fork), clone your fork and create a branch. Pick a task from the [roadmap](ROADMAP.md) or start with a regression test. For example, try a title made entirely of spaces. Does the OLED show `UNTITLED`? Add a case alongside the [music label tests](src/ui/tests.rs).
+To send a change upstream, [fork OpenDAC](https://github.com/jgennari/OpenDAC/fork), clone your fork and create a branch. Pick a task from [open issues](https://github.com/jgennari/OpenDAC/issues) or start with a regression test. For example, try a title made entirely of spaces. Does the OLED show `UNTITLED`? Add a case alongside the [music label tests](src/ui/tests.rs).
 
-Include tests and documentation with your change. Leave `ROADMAP.md` out of your pull request. Maintainers [update the roadmap](ROADMAP.md#how-to-update-this-roadmap) directly on `main` after merging.
+Include tests and documentation with your change. Link the issue in your pull request. For testing, identify the build and distinguish emulator results, digital checks on the Nano and measured analog output.
 
 Run `./scripts/check.sh` and [open a pull request](https://github.com/jgennari/OpenDAC/compare) against `jgennari/OpenDAC` on `main`. Describe what changed and how you tested it. For UI changes, include before and after screenshots.
 

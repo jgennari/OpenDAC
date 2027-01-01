@@ -17,9 +17,8 @@ drag {binary} onto the window or launch the emulator with --firmware {binary}.
 Under Firmware below the browser emulator, choose Import…, select {binary}, and
 click Run.
 
-This paired player requires Virtual Nano v0.7.3 or later. Keep {binary} off
-physical devices until v1.0.0 hardware qualification is complete. Flashing can
-leave a device unusable.
+This paired player requires Virtual Nano v0.7.3 or later. This ODP1 file is for
+emulator use only. Flashing it to a physical Nano can leave the device unusable.
 
 latest.json records the release tag, source commit, SHA-256 digest and byte
 length of {binary}. The separate .zip.sha256 checks the whole ZIP archive.

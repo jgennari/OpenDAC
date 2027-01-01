@@ -39,7 +39,7 @@ The player packager takes both payloads from the verified split ELF used by the 
 
 Run `./scripts/check-cleanup.sh` and `sh ./scripts/tests/check-cleanup.sh` locally to validate the guard against literal manifest size checks in workflow files.
 
-**Keep `opendac-player-TAG.bin` off physical hardware until v1.0.0 qualification.** The public ODP1 `.bin` is for emulator use only. Flashable 11 MiB `.candidate` slot images stay private pending electrical, battery/power, and crash-recovery qualification plus an assigned USB PID. The player still contains the private bench USB ID. Obtain an assigned identity before shipping firmware for physical use. [USB identity](history/menu.md) · [Build map](build-map.md) · [Physical qualification gates](recovery.md#evidence-needed-to-revisit-the-decision)
+**Keep `opendac-player-TAG.bin` off physical hardware.** The public ODP1 `.bin` is for emulator use only. Flashable 11 MiB `.candidate` slot images stay private pending electrical, battery/power, and crash-recovery qualification plus an assigned USB PID. The player still contains the private bench USB ID. Obtain an assigned identity before shipping firmware for physical use. [USB identity](history/menu.md) · [Build map](build-map.md) · [Physical qualification gates](recovery.md#evidence-needed-to-revisit-the-decision)
 
 ### Cloudflare deployment
 
