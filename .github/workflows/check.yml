@@ -14,10 +14,10 @@ on:
         description: Commit used to stage the release site
         value: ${{ jobs.release-site.outputs.commit }}
       player_sha256:
-        description: SHA-256 of the checked player RX bytes
+        description: SHA-256 of the checked player slot
         value: ${{ jobs.release-site.outputs.player_sha256 }}
       player_size:
-        description: Byte length of the checked player RX bytes
+        description: Byte length of the checked player slot
         value: ${{ jobs.release-site.outputs.player_size }}
 env:
   RUSTUP_TOOLCHAIN: '1.96.0'
@@ -261,7 +261,7 @@ jobs:
         env:
           NANO_RX: ${{ github.workspace }}/target/ci-player/player.bin
         run: node scripts/qualify-playback.mjs --device desktop --suite playback
-      - name: Boot and navigate using the packaged player RX
+      - name: Boot and navigate using the packaged player slot
         run: cargo run --offline --locked --release -p opendac-sim -- --oled target/ci-player/player.bin target/ci-player/desktop.png select
       - name: Smoke-test and package emulator
         shell: bash
