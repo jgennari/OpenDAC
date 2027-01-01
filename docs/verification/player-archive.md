@@ -13,7 +13,7 @@ Omit `--output` to verify without extracting. The archive directory defaults to
 current `package-player` ZIP format, including the versioned filenames, ZIP
 headers and members, sidecar digest, and manifest tag, commit, size, and
 payload SHA-256. The player profile supplies the required image size.
-The extracted raw image is for emulator use only.
+The v1.0.0 slot must match both the standalone download and the live player. See [bench deployment](../deploy.md) for hardware limits.
 
 The desktop CI matrix runs this command on Linux, macOS, and Windows. Run the
 packaging tests locally with

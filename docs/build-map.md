@@ -5,9 +5,9 @@ OpenDAC builds a single split Cortex-M3 IRQ player layout using `audio-engine-ou
 | RX payload | Size | Purpose |
 | --- | --- | --- |
 | Core A | 224 KiB (229,376 B) | Player, including the final 4 KiB boot proof page |
-| Core B | Up to 40 KiB (40,960 B) | Separately linked MP3 and FLAC decoder |
+| Core B | Up to 56 KiB (57,344 B) | Separately linked MP3 and FLAC decoder |
 
-The public `opendac-player-TAG.bin` keeps its filename and carries a 16-byte ODP1 header followed by Core A RX and the Core B payload. It requires an updated desktop or web emulator. Physical Echo Nano HW 1.0.0 bench work uses a private two-module slot candidate. [Release procedure](releases.md) · [Bench deployment](deploy.md)
+The release uses one 11 MiB slot with resident Core A and a 96 KiB companion containing the decoder and 40 KiB Core A extension. [Release procedure](releases.md) · [Bench deployment](deploy.md)
 
 Use `./scripts/player.sh build` to link, `path` to locate the ELF, `check` for memory, panic and linked simulator checks, and `bench-check` for private candidate and Loader checks. All four commands use the split layout. `--split` is a compatibility alias, and the opt-in `--bench-gain` image also uses the split layout. The standard player boots idle on codec IRQ route 2. Packaging, image validation, memory audits and release staging are implemented by `opendac-xtask`.
 
@@ -25,7 +25,7 @@ Run `./scripts/build-dist.sh` from the repository root to build every local arti
 target/dist/
   OpenDAC.app (macOS), OpenDAC (Linux), or OpenDAC.exe (Windows)
   firmware/
-    player.bin                 # ODP1 emulator image
+    player.bin                 # shared 11 MiB player slot
     player-size.json           # comparison with the previous release
     opendac-player.elf
     cal.elf
@@ -38,7 +38,7 @@ target/dist/
 
 The default build is fast and records `verification.status = "not-run"`. Run `./scripts/build-dist.sh --verify` to run independent verification groups in parallel. The manifest records the source commit, dirty state, version, host, build duration, step timings, checksums and verification status, including skipped private checks. Local builds default to version `v0.0.0`. Use `--version vMAJOR.MINOR.PATCH` to reproduce a release version. [Verification guide](../AGENTS.md#verification)
 
-The build stages `web/` with `opendac-xtask stage-release`. The stable `firmware/player.bin` matches the archive member and `web/firmware/player.bin`. Hardware outputs (`.candidate`, `--bench-gain` builds, and replay receipts) are private bench files and are never part of the web or public archive outputs. Windows and Linux simulator archives are still produced by CI on their own hosts. See [AGENTS.md](../AGENTS.md) for the routine build and verification expectations.
+The build stages `web/` with `opendac-xtask stage-release`. The stable `firmware/player.bin` matches the archive member and `web/firmware/player.bin`. When private references are present, the local `.candidate` must match that same image. Bench gain variants and replay receipts stay private. Windows and Linux simulator archives are still produced by CI on their own hosts. See [AGENTS.md](../AGENTS.md) for the routine build and verification expectations.
 
 ## v0.2.3 cleanup
 

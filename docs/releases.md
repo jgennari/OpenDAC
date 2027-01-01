@@ -1,6 +1,6 @@
 # OpenDAC releases
 
-The public release includes the three desktop emulator archives and the split player archive. [Build map](build-map.md)
+The public release includes the three desktop emulator archives, the standalone player and the player ZIP. [Build map](build-map.md)
 
 A push of a `vMAJOR.MINOR.PATCH` tag starts the [release workflow](../.github/workflows/release.yml). It runs the same two firmware checks, desktop jobs, and browser checks as branch and pull request CI. The reusable checks workflow builds each versioned desktop archive once. The release job downloads those exact artifacts and verifies the checksums before creating a GitHub Release for the existing tag. Protect version tags against changes and restrict who can create them.
 
@@ -11,9 +11,10 @@ Each download includes the release tag in its name.
 | `opendac-simulator-macos-arm64-TAG.zip` | `opendac-simulator-macos-arm64-TAG/OpenDAC.app` | Apple Silicon. Ad-hoc signed and without Apple notarization. |
 | `opendac-simulator-windows-x86_64-TAG.zip` | `opendac-simulator-windows-x86_64-TAG.exe` in the matching folder | Windows desktop and WASAPI for playback. No Authenticode signature. |
 | `opendac-simulator-linux-x86_64-TAG.tar.gz` | `opendac-simulator-linux-x86_64-TAG` in the matching folder | Built on Ubuntu 24.04. Use a compatible glibc, X11 or XWayland, and ALSA. Connected Device uses hidraw and needs permission for the device node. |
-| `opendac-player-TAG.zip` | `opendac-player-TAG.bin`, `latest.json`, README and notices | Requires an emulator with ODP1 support. |
+| `opendac-player-TAG.zip` | `opendac-player-TAG.bin`, `latest.json`, README and notices | Same 11 MiB slot as the direct download. |
+| `opendac-player-TAG.bin` | Standalone player, also served by OpenDAC.io | Virtual Nano or experimental Echo Nano HW 1.0.0 Loader. |
 
-Each archive has a matching `.sha256` file. With both in the same directory, run `sha256sum -c NAME.sha256` on Linux or `shasum -a 256 -c NAME.sha256` on macOS. On Windows, compare `Get-FileHash NAME -Algorithm SHA256` against the hex digest in the sidecar.
+Each archive and the standalone player have a matching `.sha256` file. With both in the same directory, run `sha256sum -c NAME.sha256` on Linux or `shasum -a 256 -c NAME.sha256` on macOS. On Windows, compare `Get-FileHash NAME -Algorithm SHA256` against the hex digest in the sidecar.
 
 Before tagging, require [two consecutive Chromium passes](development/055-browser.md) on the same staged candidate in `./scripts/build-dist.sh --verify` and on the pushed branch. Check the WAV and FLAC metrics on both runs.
 
@@ -35,11 +36,11 @@ Commit and push the changelog with the release changes. Verify that commit on Gi
 
 Create a stable version tag on the reviewed commit. For example, after the commit has reached GitHub, run `git tag -a v1.2.3 -m "OpenDAC v1.2.3" <commit>` and `git push origin refs/tags/v1.2.3`. Use a fresh version. Branches, tag deletions and prerelease tags do not deploy.
 
-The player packager takes both payloads from the verified split ELF used by the linked firmware replays. The download keeps the `opendac-player-TAG.bin` filename. Its ODP1 container starts with a 16-byte header, followed by 224 KiB of resident Core A RX and a 96 KiB companion containing the Core B payload and the Core A RX extension. Use the updated desktop or web emulator for ODP1. Supported historical raw images still import. The `release-site` job checks the ZIP checksum, tag, commit, notices, payload hash and player capacity before adding the exact bytes to the web artifact. The reusable workflow exports the staged player's byte length alongside its hash and commit. Publication and deployment both check the binary length and numeric manifest size against that output, along with the hash, tag and commit. Site staging and browser smoke tests can run while other checks finish. Publication depends on the full checks workflow. OpenDAC.io automatically boots the bundled player at the stable `/firmware/player.bin` URL. Use the **Firmware** controls below the emulator to switch builds. [Player packager](../xtask/src/package_player.rs) · [Site staging command](../xtask/src/stage_release.rs)
+The player packager takes both payloads from the verified split ELF used by the linked firmware replays. The download keeps the `opendac-player-TAG.bin` filename. Its 11 MiB RKnanoFW slot contains resident Core A RX and a 96 KiB companion. Verify the standalone download, ZIP member and deployed player are identical. The `release-site` job checks the ZIP checksum, tag, commit, notices, payload hash and player capacity before adding the exact bytes to the web artifact. The reusable workflow exports the staged player's byte length alongside its hash and commit. Publication and deployment both check the binary length and numeric manifest size against that output, along with the hash, tag and commit. Site staging and browser smoke tests can run while other checks finish. Publication depends on the full checks workflow. OpenDAC.io automatically boots the bundled player at the stable `/firmware/player.bin` URL. Use the **Firmware** controls below the emulator to switch builds. [Player packager](../xtask/src/package_player.rs) · [Site staging command](../xtask/src/stage_release.rs)
 
 Run `./scripts/check-cleanup.sh` and `sh ./scripts/tests/check-cleanup.sh` locally to validate the guard against literal manifest size checks in workflow files.
 
-**Keep `opendac-player-TAG.bin` off physical hardware.** The public ODP1 `.bin` is for emulator use only. Flashable 11 MiB `.candidate` slot images stay private pending electrical, battery/power, and crash-recovery qualification plus an assigned USB PID. The player still contains the private bench USB ID. Obtain an assigned identity before shipping firmware for physical use. [USB identity](history/menu.md) · [Build map](build-map.md) · [Physical qualification gates](recovery.md#evidence-needed-to-revisit-the-decision)
+**Hardware installation remains experimental.** See [deployment and rollback](deploy.md) before using the shared player on Echo Nano HW 1.0.0. Only the standard release image is public. Keep gain variants, Loader inputs, device backups and replay receipts private. Historical ODP1 images cannot be flashed. [USB identity](history/menu.md) · [Build map](build-map.md) · [Physical qualification gates](recovery.md#evidence-needed-to-revisit-the-decision)
 
 ### Cloudflare deployment
 

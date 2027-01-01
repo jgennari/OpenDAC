@@ -1,6 +1,10 @@
 # Nano bench deployment and recovery
 
-Build the split [player firmware](firmware/hardware-player-build.md) for Echo Nano bench work. Keep the exact candidate and replay receipt, original slot backups, golden Live pair, saved rollback pair, Loader references and full slot readbacks local. Use the private two-module `.candidate` for bench installs. The public ODP1 `.bin` download is for the updated emulator.
+The v1.0.0 [player download](https://github.com/jgennari/OpenDAC/releases/tag/v1.0.0) is an 11 MiB (11,534,336 byte) RKnanoFW application slot. Its SHA-256 must match the published sidecar and the payload in the ZIP. The same file boots in Virtual Nano. Earlier ODP1 images are for emulation only.
+
+**Experimental hardware support applies only to Echo Nano HW 1.0.0.** The file requires a compatible Loader. It is neither a full flash backup nor a retail update. The repository does not ship an installer. If you cannot verify Loader access and recovery for your unit, use Virtual Nano. A failed write or early crash can leave a device unusable. Loaded audio levels, battery cutoff and recovery from arbitrary crashes remain unverified. The firmware uses a [bench USB identity](history/menu.md).
+
+Keep the original primary and secondary images, rollback inputs, Loader references and full readbacks private. Preserve the original secondary. Write only the primary slot and verify both complete readbacks before resetting. For rollback, restore the saved primary for that device and verify both slots again. A successful emulator boot alone cannot establish hardware compatibility.
 
 Before any physical install, review the [recovery evidence and qualification gates](recovery.md#evidence-needed-to-revisit-the-decision). Confirm the unit and Loader transport, preserve the exact rollback inputs and both full original slot readbacks, and verify the intended primary and preserved secondary by full readback after any write. Keep headphones and speakers disconnected pending electrical qualification. The [v0.2.7 installation and rollback record](history/pinned-deploy.md) documents the retired installer and the observed HW 1.0.0 trials. Those trials establish evidence for the recorded images and unit.
 

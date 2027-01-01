@@ -1,6 +1,6 @@
 # Hardware IRQ player build
 
-The split Cortex-M3 IRQ player pairs 224 KiB of resident Core A RX with a companion containing up to 56 KiB of Core B code and a 40 KiB Core A RX extension. Echo Nano HW 1.0.0 bench installs use a private two-module slot candidate. The updated emulator can load the linked ELF or the public ODP1 `.bin`. [Build map](../build-map.md)
+The split Cortex-M3 IRQ player pairs 224 KiB of resident Core A RX with a companion containing up to 56 KiB of Core B code and a 40 KiB Core A RX extension. The release `.bin` is a single two-module slot shared by Echo Nano HW 1.0.0 and Virtual Nano. [Build map](../build-map.md)
 
 From the repository root, use Rust 1.96.0, the `thumbv7m-none-eabi` target, a C++ cross-compiler with a compatible archiver for MP3, and cached Cargo dependencies. Set `CARGO_TARGET_DIR` to choose a different output directory.
 

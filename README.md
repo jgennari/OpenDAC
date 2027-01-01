@@ -112,7 +112,7 @@ Install Rust 1.96.0 and the [platform dependencies](sim/README.md#native-desktop
 cargo run --locked -p opendac-sim
 ```
 
-Extract the player ZIP from [Releases](https://github.com/jgennari/OpenDAC/releases/latest), drop the `.bin` onto the window, then drop a music folder to mount it as a virtual SD card. Player downloads from v0.7.1 onward use the ODP1 container and require an updated emulator. Supported historical raw images still import.
+Download `opendac-player-v1.0.0.bin` from the [v1.0.0 release](https://github.com/jgennari/OpenDAC/releases/tag/v1.0.0) or extract the same file from the player ZIP. Drop it onto Virtual Nano, then drop a music folder to mount it as a virtual SD card. Supported historical raw images still import.
 
 <details>
 <summary>Build a Finder app or open a music folder from the terminal</summary>
@@ -130,7 +130,7 @@ cargo run --locked -p opendac-sim -- --firmware player.bin --sd "$HOME/Music"
 
 ### Firmware
 
-The player builds only in the [split layout](docs/development/player-recipe.md#split-decoder). Core A has 224 KiB of resident RX and a 40 KiB RX extension. The companion module carries up to 56 KiB of separately linked Core B code before the extension. Core A uses a separate 8 KiB [foreground arena](docs/development/player-recipe.md#player-memory) after Loader handoff. The public `opendac-player-TAG.bin` keeps its filename and contains a 16-byte ODP1 header followed by resident Core A RX and the 96 KiB companion. For historical player slots, use the corresponding release tools. See the [build map](docs/build-map.md).
+The player builds only in the [split layout](docs/development/player-recipe.md#split-decoder). Core A has 224 KiB of resident RX and a 40 KiB RX extension. The companion module carries up to 56 KiB of separately linked Core B code before the extension. Core A uses a separate 8 KiB [foreground arena](docs/development/player-recipe.md#player-memory) after Loader handoff. The desktop emulator, OpenDAC.io and Echo Nano HW 1.0.0 use the same 11 MiB `opendac-player-TAG.bin` slot image. For historical player slots, use the corresponding release tools. See the [build map](docs/build-map.md).
 
 Install the [cross-compiler and Rust target](docs/firmware/hardware-player-build.md), then build the player and print its path.
 
@@ -171,7 +171,9 @@ Use Node.js 24 and run `./scripts/qualify.sh --help` from the checkout. The [hos
 
 ## On the Nano
 
-**Public `.bin` downloads are for the emulator only.** Physical firmware is experimental. Keep headphones and speakers disconnected during bench tests. USB Control shutdown retains the power latch. Recovery from arbitrary boot failures remains unverified.
+**Physical installation is experimental.** v1.0.0 marks the software release. Loaded electrical output, battery behavior and recovery from early boot failures remain [open checks](https://github.com/jgennari/OpenDAC/milestone/2).
+
+The v1.0.0 player is a primary application slot for the Echo Nano HW 1.0.0 Loader. It cannot be installed through the stock updater. Incorrect flashing can leave a device unusable. Read the [deployment](docs/deploy.md) and [recovery](docs/recovery.md) notes before attempting an install. Earlier ODP1 downloads are emulator-only. Keep headphones and speakers disconnected during bench tests. USB Control shutdown retains the power latch. Recovery from arbitrary boot failures remains unverified.
 
 We’ve checked the display, controls and digital playback on Echo Nano HW 1.0.0. The [unloaded analog measurements](docs/verification/measure-tone.md#unloaded-full-scale-pcm-results) used a separate bench build.
 

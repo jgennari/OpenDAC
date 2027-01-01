@@ -46,7 +46,7 @@ Run from the repository root before handoff. Choose one build.
 
 The build atomically replaces `target/dist/`. Never copy files into it manually. Check `target/dist/manifest.json` for the commit, dirty state, checksums, verification status and skipped private checks. A failed build leaves the previous bundle in place. See the [build map](docs/build-map.md#local-build-output).
 
-For physical installs, follow the [bench deployment](docs/deploy.md) and [recovery](docs/recovery.md) procedures. Keep the flashable `.candidate`, `--bench-gain` builds and replay receipt private. The ODP1 player is always for Virtual Nano. Never use it as a physical slot image.
+For physical installs, follow the [bench deployment](docs/deploy.md) and [recovery](docs/recovery.md) procedures. Use the same verified standard 11 MiB slot for Virtual Nano and Echo Nano HW 1.0.0. Keep gain builds, backups, Loader references and replay receipts private. Never install historical ODP1 images on hardware.
 
 ## GitHub releases
 
@@ -62,4 +62,4 @@ git tag -a "$version" -m "OpenDAC $version" "$commit" &&
 git push origin "refs/tags/$version"
 ```
 
-The [release workflow](.github/workflows/release.yml) runs CI, publishes the tagged changelog entry, three desktop archives and player binary with checksums, and deploys OpenDAC.io. Confirm the GitHub Release includes the intended notes and verify the [release assets and live player](docs/releases.md#tagged-player-and-website). If deployment fails after publication, rerun failed jobs and leave the tag in place.
+The [release workflow](.github/workflows/release.yml) runs CI, publishes the tagged changelog entry, three desktop archives, player ZIP and matching standalone player binary with checksums, and deploys OpenDAC.io. Compare the direct player download, ZIP member and live player byte for byte. Confirm the GitHub Release includes the intended notes and verify the [release assets and live player](docs/releases.md#tagged-player-and-website). If deployment fails after publication, rerun failed jobs and leave the tag in place.

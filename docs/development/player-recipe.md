@@ -43,10 +43,8 @@ cannot establish compatibility across Rust versions.
 
 Open the ELF printed by `path` in the updated desktop emulator. Keep the
 sibling `cal.elf` for Core B (CAL) symbols used by the panic audit and
-replay. The simulator preloads the companion before Reset. Distribution packaging writes
-the 16-byte ODP1 header, 224 KiB of resident RX and the 96 KiB companion to the
-public `.bin`. The updated emulator also accepts supported historical images
-with decoder payloads up to 48 KiB.
+replay. The simulator preloads the companion before Reset. Distribution packaging writes the complete 11 MiB slot to the release `.bin`.
+The updated emulator also accepts historical ODP1 imports.
 Pass `--elf` to `opendac-xtask package-player` when packaging an ELF
 from a custom directory. [ELF loading](split-sim.md) · [Release packaging](../releases.md#tagged-player-and-website)
 

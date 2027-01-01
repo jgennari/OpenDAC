@@ -287,6 +287,7 @@ have_candidate_prereqs() {
 build_player_candidate() {
     xtask package-hardware "$staged_elf" --output-dir "$staging/firmware"
     test -s "$candidate"
+    cmp "$candidate" "$staging/firmware/player.bin"
 }
 
 build_simulator() {
