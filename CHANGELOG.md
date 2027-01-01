@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v0.7.3
+
+### Ten-band parametric EQ
+
+- Open **Home → Sound** during local playback to choose a preset, edit a band from the list or response graph, and compare the result with the dry signal. EQ starts off. Choose **Enable + Apply** to turn it on.
+- Import text profiles from the `/EQ` folder on SD or internal storage. Save edits as a user preset to keep them.
+- EQ works at 44.1, 48, 88.2 and 96 kHz. USB DAC and signal tools bypass it. If playback falls behind, **SKIP** means filtering has stopped and safety attenuation remains in effect. If **CLIP** appears, lower the preamp.
+
+### Player and emulator
+
+- Improved menu responsiveness during playback and fixed a crash during same-rate gapless track changes.
+- Update Virtual Nano to v0.7.3 before opening the new player download. The ODP1 file now includes a larger companion module carrying both the decoder and additional player code. Existing music libraries need no conversion.
+
+The player download is for emulators only. Digital playback was tested on a development Nano. Analog output measurements and qualification with a healthy display remain open.
+
 ## v0.7.1
 
 ### Player and emulator
