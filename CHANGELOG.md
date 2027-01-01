@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v1.0.0
+
+OpenDAC 1.0 keeps the v0.7.4 player behavior, including ten-band EQ under **Settings → Equalizer**. Existing music and presets need no conversion.
+
+- Download `opendac-player-v1.0.0.bin` for Virtual Nano and Echo Nano HW 1.0.0. The direct download, player ZIP and OpenDAC.io use the same 11 MiB image. Use the matching desktop release or import the file in your browser.
+- The file is a primary application slot for a compatible Loader. Physical installation is experimental. Earlier ODP1 downloads remain emulator-only. Electrical output under load, battery behavior and recovery from early boot failures remain open.
+- Follow [milestones](https://github.com/jgennari/OpenDAC/milestones) for planned work, [issues](https://github.com/jgennari/OpenDAC/issues) for specific changes and test results, and [discussions](https://github.com/jgennari/OpenDAC/discussions) for ideas and support.
+
 ## v0.7.4
 
 - Open **Settings → Equalizer** just above Rebuild Library. The four original Home cards are back in order — Player, Tools, USB and Settings.
