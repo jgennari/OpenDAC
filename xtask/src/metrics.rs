@@ -23,7 +23,7 @@ impl PlayerMetrics {
         let (_, low_rx_free_bytes) = memory::qualify_with_headroom(elf, profile)?;
         let metrics = Self {
             elf_sha256: sha256::digest(elf),
-            player_sha256: sha256::digest(&crate::split::player_bin(elf)?),
+            player_sha256: sha256::digest(&nano::pack_elf(elf, profile)?),
             low_rx_free_bytes,
             msp_peak_bytes: msp,
             psp_peak_bytes: psp,

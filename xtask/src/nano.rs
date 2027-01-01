@@ -415,6 +415,21 @@ pub fn verify(slot: &[u8], raw: &[u8], profile: &str) -> Result<Vec<u8>, String>
     Ok(rx)
 }
 
+/// Verify the canonical release slot and its resident companion seal without an ELF.
+pub fn verify_player_slot(slot: &[u8]) -> Result<(), String> {
+    require(slot.len() == SLOT, "wrong slot size")?;
+    let rx_end = CODE + layout::RX_BYTES as usize;
+    let companion_start = rx_end.next_multiple_of(4);
+    let rx = &slot[CODE..rx_end];
+    let companion = &slot[companion_start..companion_start + layout::COMPANION_BYTES as usize];
+    require(
+        pack_split(rx, companion, PLAYER_PROFILE)? == slot,
+        "noncanonical split player slot",
+    )?;
+    opendac::player_image::verify_companion(rx, companion)?;
+    Ok(())
+}
+
 fn verify_split_slot(
     slot: &[u8],
     rx: &[u8],

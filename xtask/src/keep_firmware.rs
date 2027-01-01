@@ -1,24 +1,24 @@
-//! Retain each distinct linked player payload for the local emulator picker.
+//! Retain each distinct linked player slot for the local emulator picker.
 
-use crate::nano::PLAYER_PROFILE;
+use crate::nano::{self, PLAYER_PROFILE};
 use crate::sha256::digest;
 use crate::util::{read_bounded, resolve_path, root_dir};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub fn keep_rx(rx: &[u8], folder: &Path) -> Result<PathBuf, String> {
-    let digest_hex = digest(rx);
+fn keep_slot(slot: &[u8], folder: &Path) -> Result<PathBuf, String> {
+    let digest_hex = digest(slot);
     fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     let path = folder.join(format!("{PLAYER_PROFILE}-{}.bin", &digest_hex[..16]));
     match OpenOptions::new().create_new(true).write(true).open(&path) {
         Ok(mut file) => {
-            file.write_all(rx)
+            file.write_all(slot)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             let existing = fs::read(&path).map_err(|error| error.to_string())?;
-            if existing != rx {
+            if existing != slot {
                 return Err(format!(
                     "Different firmware already exists at {}",
                     path.display()
@@ -32,13 +32,13 @@ pub fn keep_rx(rx: &[u8], folder: &Path) -> Result<PathBuf, String> {
 
 pub fn keep(elf: &Path) -> Result<PathBuf, String> {
     let raw = read_bounded(elf, 32 << 20)?;
-    let rx = crate::split::player_bin(&raw)?;
+    let slot = nano::pack_elf(&raw, PLAYER_PROFILE)?;
     let root = resolve_path(&root_dir());
     let folder = match std::env::var_os("OPENDAC_FIRMWARE_DIR") {
         Some(value) => resolve_path(Path::new(&value)),
         None => resolve_path(&root.join("target/firmware")),
     };
-    keep_rx(&rx, &folder)
+    keep_slot(&slot, &folder)
 }
 
 pub fn display_path(path: &Path) -> String {
@@ -84,9 +84,9 @@ mod tests {
     #[test]
     fn keeps_distinct_firmware_and_rejects_conflicts() {
         let folder = unique_temp_dir(&std::env::temp_dir(), "keep-firmware-").unwrap();
-        let rx = b"firmware bytes";
-        let path = keep_rx(rx, &folder).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), rx);
+        let slot = b"firmware bytes";
+        let path = keep_slot(slot, &folder).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), slot);
         assert!(
             path.file_name()
                 .unwrap()
@@ -99,10 +99,10 @@ mod tests {
                 .to_string_lossy()
                 .ends_with(".bin")
         );
-        assert_eq!(keep_rx(rx, &folder).unwrap(), path);
+        assert_eq!(keep_slot(slot, &folder).unwrap(), path);
 
         fs::write(&path, b"different").unwrap();
-        let error = keep_rx(rx, &folder).unwrap_err();
+        let error = keep_slot(slot, &folder).unwrap_err();
         assert!(
             error.contains("Different firmware already exists"),
             "{error}"

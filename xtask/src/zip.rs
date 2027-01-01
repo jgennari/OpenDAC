@@ -79,6 +79,17 @@ pub fn write_zip(entries: &[ZipEntry]) -> Vec<u8> {
 }
 
 pub fn read_zip(data: &[u8]) -> Result<Vec<ZipEntry>, String> {
+    read_zip_entries(data, None)
+}
+
+pub(crate) fn read_stored_zip(data: &[u8], max_entries: usize) -> Result<Vec<ZipEntry>, String> {
+    read_zip_entries(data, Some(max_entries))
+}
+
+fn read_zip_entries(
+    data: &[u8],
+    stored_max_entries: Option<usize>,
+) -> Result<Vec<ZipEntry>, String> {
     if data.len() < 22 {
         return Err("invalid ZIP archive".into());
     }
@@ -92,6 +103,9 @@ pub fn read_zip(data: &[u8]) -> Result<Vec<ZipEntry>, String> {
         })
         .ok_or_else(|| "invalid ZIP archive".to_string())?;
     let count = u16::from_le_bytes([data[eocd + 10], data[eocd + 11]]) as usize;
+    if stored_max_entries.is_some_and(|max| count > max) {
+        return Err("Unexpected player archive members".into());
+    }
     let mut offset = u32::from_le_bytes([
         data[eocd + 16],
         data[eocd + 17],
@@ -161,7 +175,7 @@ pub fn read_zip(data: &[u8]) -> Result<Vec<ZipEntry>, String> {
             return Err("encrypted ZIP members are unsupported".into());
         } else if method == 0 {
             compressed_data.to_vec()
-        } else if method == 8 {
+        } else if method == 8 && stored_max_entries.is_none() {
             let inflated = inflate(compressed_data)?;
             if inflated.len() != uncompressed {
                 return Err("ZIP member size mismatch".into());

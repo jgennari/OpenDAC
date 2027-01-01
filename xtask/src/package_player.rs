@@ -1,6 +1,7 @@
-//! Package the verified OpenDAC player build for Virtual Nano.
+//! Package the verified OpenDAC player hardware slot.
 
 use crate::json::quote;
+use crate::nano::{self, PLAYER_PROFILE};
 use crate::sha256::digest;
 use crate::util::{read_bounded, root_dir, unique_temp_dir};
 use crate::zip::{ZipEntry, write_zip};
@@ -8,17 +9,22 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub(crate) const MAX_ARCHIVE_BYTES: usize = nano::SLOT + (1 << 20);
 const REGULAR_FILE_MODE: u32 = 0o100644;
 
 pub const README: &str = r#"OpenDAC Player
 
-Extract {binary} and load it in the OpenDAC emulator. In the desktop emulator,
-drag {binary} onto the window or launch the emulator with --firmware {binary}.
-Under Firmware below the browser emulator, choose Import…, select {binary}, and
-click Run.
+{binary} is an experimental 11 MiB RKnanoFW primary-slot image for the
+Echo Nano HW1.0.0. It is not a retail firmware update. Writing it can brick
+the device. Electrical behavior and recovery after a failed boot are unverified.
 
-This paired player requires Virtual Nano v0.7.3 or later. This ODP1 file is for
-emulator use only. Flashing it to a physical Nano can leave the device unusable.
+Review the bench deployment and recovery documentation before attempting any
+physical install.
+https://github.com/jgennari/OpenDAC/blob/{version}/docs/deploy.md
+https://github.com/jgennari/OpenDAC/blob/{version}/docs/recovery.md
+
+The same file can be imported into Virtual Nano. Drag it onto the desktop
+emulator window, or use Import… under Firmware in the browser emulator.
 
 latest.json records the release tag, source commit, SHA-256 digest and byte
 length of {binary}. The separate .zip.sha256 checks the whole ZIP archive.
@@ -44,20 +50,20 @@ fn replace_file(source: &Path, destination: &Path) -> Result<(), String> {
     fs::rename(source, destination).map_err(|error| format!("{}: {error}", destination.display()))
 }
 
-pub fn package_rx(
+pub fn package_slot(
     version: &str,
-    rx: &[u8],
+    slot: &[u8],
     commit: &str,
     dist: &Path,
     root: &Path,
 ) -> Result<PathBuf, String> {
-    opendac::player_image::decode(rx)?;
+    nano::verify_player_slot(slot)?;
     let metadata = format!(
         "{{\n  \"version\": {},\n  \"commit\": {},\n  \"sha256\": {},\n  \"size\": {}\n}}\n",
         quote(version),
         quote(commit),
-        quote(&digest(rx)),
-        rx.len()
+        quote(&digest(slot)),
+        slot.len()
     );
     let stem = format!("opendac-player-{version}");
     let archive = format!("{stem}.zip");
@@ -67,13 +73,15 @@ pub fn package_rx(
     let temporary = unique_temp_dir(dist, ".player-")?;
     let result = (|| -> Result<(), String> {
         let staging = temporary.as_path();
-        let readme = README.replace("{binary}", &binary);
+        let readme = README
+            .replace("{binary}", &binary)
+            .replace("{version}", version);
         let entries = vec![
             ZipEntry {
                 name: binary.clone(),
-                data: rx.to_vec(),
+                data: slot.to_vec(),
                 mode: REGULAR_FILE_MODE,
-                file_size: rx.len() as u32,
+                file_size: slot.len() as u32,
             },
             ZipEntry {
                 name: "latest.json".into(),
@@ -116,6 +124,10 @@ pub fn package_rx(
             })
             .collect();
         let archive_bytes = write_zip(&entries);
+        nano::require(
+            archive_bytes.len() <= MAX_ARCHIVE_BYTES,
+            "player archive too large",
+        )?;
         let archive_path = staging.join(&archive);
         fs::write(&archive_path, &archive_bytes).map_err(|e| e.to_string())?;
         let digest_hex = digest(&archive_bytes);
@@ -130,17 +142,18 @@ pub fn package_rx(
     result?;
     cleanup.map_err(|error| error.to_string())?;
     println!(
-        "{} paired bytes={} sha256={}",
+        "{} slot bytes={} sha256={}",
         dist.join(&archive).display(),
-        rx.len(),
-        digest(rx)
+        slot.len(),
+        digest(slot)
     );
     Ok(dist.join(&archive))
 }
 
 pub fn package(version: &str, elf: &Path, dist: &Path, root: &Path) -> Result<PathBuf, String> {
     let raw = read_bounded(elf, 32 << 20)?;
-    let rx = crate::split::player_bin(&raw)?;
+    let slot = nano::pack_elf(&raw, PLAYER_PROFILE)?;
+    nano::verify(&slot, &raw, PLAYER_PROFILE)?;
     let output = Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(root)
@@ -153,7 +166,7 @@ pub fn package(version: &str, elf: &Path, dist: &Path, root: &Path) -> Result<Pa
         ));
     }
     let commit = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    package_rx(version, &rx, &commit, dist, root)
+    package_slot(version, &slot, &commit, dist, root)
 }
 
 pub fn cli(args: &[String]) -> i32 {

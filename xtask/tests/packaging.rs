@@ -1,10 +1,11 @@
 //! Release packaging, staging, and manifest checks.
 
+use opendac::nano_layout::{COMPANION_BASE, COMPANION_BYTES, COMPANION_CHECKSUM_OFFSET, RX_BYTES};
 use opendac_xtask::json;
 use opendac_xtask::manifest::{ManifestOptions, iso_time, write_manifest};
-use opendac_xtask::nano::{PLAYER_PROFILE, player_rx_limit};
+use opendac_xtask::nano::{BASE, CODE, PLAYER_PROFILE, SLOT, SP, TABLE, VECTORS_SIZE, pack};
 use opendac_xtask::package_hardware::{DEVICE_IDENTITIES, has_device_descriptors};
-use opendac_xtask::package_player::{README, package_rx};
+use opendac_xtask::package_player::{README, package_slot};
 use opendac_xtask::package_simulator::package_with;
 use opendac_xtask::sha256::digest;
 use opendac_xtask::stage_release::{ASSETS, MARKER, stage};
@@ -14,9 +15,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const VERSION: &str = "v0.2.5";
+const VERSION: &str = "v1.0.0";
 const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const PLAYER: &str = "opendac-player-v0.2.5";
+const PLAYER: &str = "opendac-player-v1.0.0";
 
 fn temp_root(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("opendac-xtask-{name}-{}", std::process::id()));
@@ -37,6 +38,41 @@ fn assert_checksum(dist: &Path, archive: &str) {
     );
 }
 
+fn player_slot_fixture() -> Vec<u8> {
+    let mut rx = vec![0; RX_BYTES as usize];
+    rx[..4].copy_from_slice(&SP.to_le_bytes());
+    for index in (1..256).filter(|i| !matches!(i, 7 | 8 | 9 | 10 | 13)) {
+        rx[index * 4..][..4].copy_from_slice(&(BASE + VECTORS_SIZE as u32 + 1).to_le_bytes());
+    }
+    let companion = vec![0xa5; COMPANION_BYTES as usize];
+    let checksum = companion.chunks_exact(4).fold(0x811c9dc5u32, |hash, word| {
+        (hash ^ u32::from_le_bytes(word.try_into().unwrap())).wrapping_mul(0x01000193)
+    });
+    rx[COMPANION_CHECKSUM_OFFSET as usize..][..4].copy_from_slice(&checksum.to_le_bytes());
+
+    // Extend the single-module fixture with the fixed companion record.
+    let mut slot = pack(&rx, PLAYER_PROFILE).unwrap();
+    let old_mirror = u32::from_le_bytes(slot[0x1f4..0x1f8].try_into().unwrap()) as usize;
+    slot[old_mirror..old_mirror + TABLE].fill(0);
+    let source = CODE + rx.len();
+    let end = source + companion.len();
+    let mirror = end.next_multiple_of(0x4000);
+    let descriptor = TABLE + 8 + 32;
+    for (offset, value) in [
+        (0x70, (end - TABLE) as u32),
+        (0x1f4, mirror as u32),
+        (TABLE + 4, 2),
+        (descriptor, BASE + (source - TABLE) as u32),
+        (descriptor + 4, COMPANION_BASE),
+        (descriptor + 8, COMPANION_BYTES),
+    ] {
+        slot[offset..][..4].copy_from_slice(&value.to_le_bytes());
+    }
+    slot[source..end].copy_from_slice(&companion);
+    slot.copy_within(..TABLE, mirror);
+    slot
+}
+
 #[test]
 fn player_verification_and_staging() {
     let root = temp_root("staging");
@@ -44,17 +80,8 @@ fn player_verification_and_staging() {
     let dist = root.join("dist");
     let web = root.join("web");
     let public = root.join("site");
-    let core = vec![0xaa; player_rx_limit(PLAYER_PROFILE).unwrap()];
-    let cal = [7; 16];
-    let rx = [
-        opendac::player_image::header(&core, &cal)
-            .unwrap()
-            .as_slice(),
-        &core,
-        &cal,
-    ]
-    .concat();
-    package_rx(VERSION, &rx, COMMIT, &dist, &repo).unwrap();
+    let slot = player_slot_fixture();
+    package_slot(VERSION, &slot, COMMIT, &dist, &repo).unwrap();
     let archive = format!("{PLAYER}.zip");
     assert_checksum(&dist, &archive);
     let mut entries = read_zip(&fs::read(dist.join(&archive)).unwrap()).unwrap();
@@ -77,13 +104,24 @@ fn player_verification_and_staging() {
             "pvmp3/NOTICE".into(),
         ]
     );
-    assert_eq!(files[&format!("{PLAYER}.bin")], rx);
+    assert_eq!(files[&format!("{PLAYER}.bin")], slot);
+    assert_eq!(slot.len(), 11 * 1024 * 1024);
+    assert_eq!(&slot[0x1f8..TABLE], b"RKnanoFW");
     assert!(!files.contains_key("player.bin"));
-    assert!(
-        String::from_utf8(files["README.txt"].clone())
-            .unwrap()
-            .contains(&format!("{PLAYER}.bin"))
-    );
+    let readme = std::str::from_utf8(&files["README.txt"]).unwrap();
+    for text in [
+        &format!("{PLAYER}.bin"),
+        "experimental",
+        "primary-slot",
+        "HW1.0.0",
+        "not a retail firmware update",
+        "brick",
+        "Electrical behavior and recovery after a failed boot are unverified",
+        "blob/v1.0.0/docs/deploy.md",
+        "blob/v1.0.0/docs/recovery.md",
+    ] {
+        assert!(readme.contains(text), "{text}");
+    }
     assert_eq!(
         files["THIRD_PARTY_NOTICES.md"],
         fs::read(repo.join("THIRD_PARTY_NOTICES.md")).unwrap()
@@ -93,11 +131,11 @@ fn player_verification_and_staging() {
     assert_eq!(metadata.get("commit").unwrap().as_str(), Some(COMMIT));
     assert_eq!(
         metadata.get("size").unwrap().as_f64(),
-        Some(rx.len() as f64)
+        Some(slot.len() as f64)
     );
     assert_eq!(
         metadata.get("sha256").unwrap().as_str(),
-        Some(digest(&rx).as_str())
+        Some(digest(&slot).as_str())
     );
     assert_eq!(
         fs::read_to_string(dist.join(format!("{archive}.sha256"))).unwrap(),
@@ -118,7 +156,7 @@ fn player_verification_and_staging() {
         fs::write(asset, data).unwrap();
     }
     stage(VERSION, COMMIT, &web, &dist, &public, &repo).unwrap();
-    assert_eq!(fs::read(public.join("firmware/player.bin")).unwrap(), rx);
+    assert_eq!(fs::read(public.join("firmware/player.bin")).unwrap(), slot);
     assert_eq!(
         fs::read(public.join("firmware/latest.json")).unwrap(),
         files["latest.json"]
@@ -147,7 +185,7 @@ fn player_verification_and_staging() {
             .status
             .success()
     );
-    assert_eq!(fs::read(&output).unwrap(), rx);
+    assert_eq!(fs::read(&output).unwrap(), slot);
 
     #[cfg(target_os = "macos")]
     {
@@ -192,12 +230,12 @@ fn player_verification_and_staging() {
             .status
             .success()
     );
-    assert_eq!(fs::read(legacy_output).unwrap(), rx);
+    assert_eq!(fs::read(legacy_output).unwrap(), slot);
     let legacy_site = root.join("legacy-site");
     stage(VERSION, COMMIT, &web, &dist, &legacy_site, &repo).unwrap();
     assert_eq!(
         fs::read(legacy_site.join("firmware/player.bin")).unwrap(),
-        rx
+        slot
     );
     assert_eq!(
         fs::read(legacy_site.join("firmware/latest.json")).unwrap(),
@@ -232,17 +270,8 @@ fn rejects_invalid_player_archives_before_extracting() {
     let dist = root.join("dist");
     let output = root.join("player.bin");
     let public = root.join("site");
-    let core = vec![0xaa; player_rx_limit(PLAYER_PROFILE).unwrap()];
-    let cal = [7; 16];
-    let rx = [
-        opendac::player_image::header(&core, &cal)
-            .unwrap()
-            .as_slice(),
-        &core,
-        &cal,
-    ]
-    .concat();
-    let archive = package_rx(VERSION, &rx, COMMIT, &dist, &repo).unwrap();
+    let slot = player_slot_fixture();
+    let archive = package_slot(VERSION, &slot, COMMIT, &dist, &repo).unwrap();
     let name = archive.file_name().unwrap().to_str().unwrap();
     let checksum_path = dist.join(format!("{name}.sha256"));
     let bytes = fs::read(&archive).unwrap();
@@ -258,15 +287,15 @@ fn rejects_invalid_player_archives_before_extracting() {
         assert!(!public.exists());
     };
 
-    expect_error("0.2.5", COMMIT, "version tag and full commit");
+    expect_error("1.0.0", COMMIT, "version tag and full commit");
     expect_error(VERSION, "aaaa", "version tag and full commit");
     expect_error(VERSION, &"b".repeat(40), "release manifest");
 
-    let name_other_version = "opendac-player-v0.2.6.zip";
+    let name_other_version = "opendac-player-v1.0.1.zip";
     let mut wrong_version = entries.clone();
-    wrong_version[0].name = "opendac-player-v0.2.6.bin".into();
+    wrong_version[0].name = "opendac-player-v1.0.1.bin".into();
     write_player_fixture(&dist, name_other_version, &write_zip(&wrong_version));
-    expect_error("v0.2.6", COMMIT, "release manifest");
+    expect_error("v1.0.1", COMMIT, "release manifest");
 
     for checksum in [
         format!("{}  {name}\n", "0".repeat(64)),
@@ -277,7 +306,7 @@ fn rejects_invalid_player_archives_before_extracting() {
         expect_error(VERSION, COMMIT, "checksum mismatch");
     }
     fs::remove_file(&checksum_path).unwrap();
-    expect_error(VERSION, COMMIT, "Missing opendac-player-v0.2.5.zip.sha256");
+    expect_error(VERSION, COMMIT, "Missing opendac-player-v1.0.0.zip.sha256");
 
     write_player_fixture(&dist, name, &bytes[..bytes.len() - 1]);
     expect_error(VERSION, COMMIT, "invalid ZIP archive");
@@ -301,26 +330,61 @@ fn rejects_invalid_player_archives_before_extracting() {
     write_player_fixture(&dist, name, &write_zip(&duplicate));
     expect_error(VERSION, COMMIT, "Unexpected player archive members");
 
-    let mut wrong_size = entries.clone();
-    wrong_size[0].data.pop();
-    write_player_fixture(&dist, name, &write_zip(&wrong_size));
-    expect_error(VERSION, COMMIT, "Incorrect player size");
-    let mut wrong_hash = entries.clone();
-    wrong_hash[0].data[0] ^= 1;
-    write_player_fixture(&dist, name, &write_zip(&wrong_hash));
-    expect_error(VERSION, COMMIT, "header or checksum");
+    let rx_end = CODE + RX_BYTES as usize;
+    let core = &slot[CODE..rx_end];
+    let companion = &slot[rx_end..rx_end + COMPANION_BYTES as usize];
+    let odp1 = [
+        opendac::player_image::header(core, companion)
+            .unwrap()
+            .as_slice(),
+        core,
+        companion,
+    ]
+    .concat();
+    let mut short_slot = slot.clone();
+    short_slot.pop();
+    let mut wrong_descriptor = slot.clone();
+    wrong_descriptor[TABLE + 8 + 32 + 4] ^= 1;
+    let mut dirty_tail = slot.clone();
+    dirty_tail[SLOT - 1] = 1;
+    let mut wrong_companion = slot.clone();
+    wrong_companion[rx_end] ^= 1;
+    for (invalid_slot, message) in [
+        (short_slot, "wrong slot size"),
+        (odp1, "wrong slot size"),
+        (wrong_descriptor, "noncanonical split player slot"),
+        (dirty_tail, "noncanonical split player slot"),
+        (wrong_companion, "resident companion checksum mismatch"),
+    ] {
+        // Update both digests so the offline slot checks must catch the damage.
+        let metadata = format!(
+            r#"{{"version":"{VERSION}","commit":"{COMMIT}","sha256":"{}","size":{}}}"#,
+            digest(&invalid_slot),
+            invalid_slot.len()
+        );
+        let mut malformed = entries.clone();
+        malformed[0].data = invalid_slot;
+        malformed[1].data = metadata.into_bytes();
+        write_player_fixture(&dist, name, &write_zip(&malformed));
+        expect_error(VERSION, COMMIT, message);
+    }
+    fs::File::create(&archive)
+        .unwrap()
+        .set_len((SLOT + (1 << 20) + 1) as u64)
+        .unwrap();
+    expect_error(VERSION, COMMIT, "expected bounded regular file");
     let mut wrong_manifest_size = entries;
     wrong_manifest_size[1].data = std::str::from_utf8(&wrong_manifest_size[1].data)
         .unwrap()
-        .replace(&format!("\"size\": {}", rx.len()), "\"size\": 0")
+        .replace(&format!("\"size\": {}", slot.len()), "\"size\": 0")
         .into_bytes();
     write_player_fixture(&dist, name, &write_zip(&wrong_manifest_size));
     expect_error(VERSION, COMMIT, "release manifest");
 
     fs::remove_file(archive).unwrap();
     fs::remove_file(checksum_path).unwrap();
-    write_player_fixture(&dist, "OpenDAC-player-v0.2.5.zip", &bytes);
-    expect_error(VERSION, COMMIT, "Missing opendac-player-v0.2.5.zip");
+    write_player_fixture(&dist, "OpenDAC-player-v1.0.0.zip", &bytes);
+    expect_error(VERSION, COMMIT, "Missing opendac-player-v1.0.0.zip");
     let _ = fs::remove_dir_all(&root);
 }
 

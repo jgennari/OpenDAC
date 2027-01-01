@@ -1,10 +1,11 @@
 //! Assemble the public site from the tested web and player artifacts.
 
 use crate::json::{self, Value};
-use crate::nano::require;
+use crate::nano::{require, verify_player_slot};
+use crate::package_player::MAX_ARCHIVE_BYTES;
 use crate::sha256::digest;
-use crate::util::root_dir;
-use crate::zip::{read_zip, write_zip};
+use crate::util::{read_bounded, root_dir};
+use crate::zip::{read_stored_zip, write_zip};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -27,7 +28,7 @@ pub fn valid_commit(commit: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn manifest_matches(data: &[u8], version: &str, commit: &str, rx: &[u8]) -> bool {
+fn manifest_matches(data: &[u8], version: &str, commit: &str, slot: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(data) else {
         return false;
     };
@@ -37,12 +38,12 @@ fn manifest_matches(data: &[u8], version: &str, commit: &str, rx: &[u8]) -> bool
     map.len() == 4
         && map.get("version").and_then(Value::as_str) == Some(version)
         && map.get("commit").and_then(Value::as_str) == Some(commit)
-        && map.get("sha256").and_then(Value::as_str) == Some(digest(rx).as_str())
-        && map.get("size").and_then(Value::as_f64) == Some(rx.len() as f64)
+        && map.get("sha256").and_then(Value::as_str) == Some(digest(slot).as_str())
+        && map.get("size").and_then(Value::as_f64) == Some(slot.len() as f64)
 }
 
 struct VerifiedPlayer {
-    rx: Vec<u8>,
+    slot: Vec<u8>,
     manifest: Vec<u8>,
     notices: Vec<u8>,
 }
@@ -69,13 +70,9 @@ fn verify_player(version: &str, commit: &str, dist: &Path) -> Result<VerifiedPla
             return Err(format!("Missing {name} in {}", dist.display()));
         }
     }
-    let read = |name: &str| {
-        let path = dist.join(name);
-        fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))
-    };
-    let checksum = read(&checksum_name)?;
+    let checksum = read_bounded(&dist.join(&checksum_name), 4096)?;
     let checksum = std::str::from_utf8(&checksum).map_err(|error| error.to_string())?;
-    let archive_bytes = read(&archive_name)?;
+    let archive_bytes = read_bounded(&dist.join(&archive_name), MAX_ARCHIVE_BYTES)?;
     let archive_digest = digest(&archive_bytes);
     require(
         checksum
@@ -84,7 +81,6 @@ fn verify_player(version: &str, commit: &str, dist: &Path) -> Result<VerifiedPla
         "Player archive checksum mismatch",
     )?;
 
-    let mut entries = read_zip(&archive_bytes)?;
     let binary_name = format!("{stem}.bin");
     let expected_names = [
         binary_name.as_str(),
@@ -94,6 +90,7 @@ fn verify_player(version: &str, commit: &str, dist: &Path) -> Result<VerifiedPla
         "pvmp3/LICENSE",
         "pvmp3/NOTICE",
     ];
+    let mut entries = read_stored_zip(&archive_bytes, expected_names.len())?;
     require(
         entries.len() == expected_names.len()
             && expected_names
@@ -111,16 +108,16 @@ fn verify_player(version: &str, commit: &str, dist: &Path) -> Result<VerifiedPla
         let entry = entries.iter_mut().find(|entry| entry.name == name).unwrap();
         std::mem::take(&mut entry.data)
     };
-    let rx = take(&binary_name);
+    let slot = take(&binary_name);
     let manifest = take("latest.json");
     let notices = take("THIRD_PARTY_NOTICES.md");
-    opendac::player_image::decode(&rx)?;
+    verify_player_slot(&slot)?;
     require(
-        manifest_matches(&manifest, version, commit, &rx),
+        manifest_matches(&manifest, version, commit, &slot),
         "Player bytes, tag or commit do not match the release manifest",
     )?;
     Ok(VerifiedPlayer {
-        rx,
+        slot,
         manifest,
         notices,
     })
@@ -135,7 +132,7 @@ pub fn stage(
     root: &Path,
 ) -> Result<(), String> {
     let VerifiedPlayer {
-        rx,
+        slot,
         manifest,
         notices,
     } = verify_player(version, commit, dist)?;
@@ -171,7 +168,7 @@ pub fn stage(
     let firmware = public.join("firmware");
     fs::create_dir(&firmware).map_err(|error| error.to_string())?;
     fs::write(firmware.join("latest.json"), &manifest).map_err(|error| error.to_string())?;
-    fs::write(firmware.join("player.bin"), &rx).map_err(|error| error.to_string())?;
+    fs::write(firmware.join("player.bin"), &slot).map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -273,7 +270,8 @@ pub fn verify_cli(args: &[String]) -> i32 {
     let dist = dist.unwrap_or_else(|| root_dir().join("target/dist"));
     let result = verify_player(version, commit, &dist).and_then(|player| {
         if let Some(path) = output {
-            fs::write(&path, player.rx).map_err(|error| format!("{}: {error}", path.display()))?;
+            fs::write(&path, player.slot)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
         }
         Ok(())
     });
