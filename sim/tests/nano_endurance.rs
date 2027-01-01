@@ -1695,7 +1695,7 @@ fn live_sine_frequency_refresh() {
     ui.enable_usb();
     ui.equalizer().restore(None, false, Default::default());
     ui.set_battery(BOOT_BATTERY);
-    for event in [Rotate(2), Select] {
+    for event in [Rotate(1), Select] {
         settle(&mut nano, event, "open Tools");
         assert_eq!(ui.nano_input(event), None);
     }
@@ -2519,7 +2519,7 @@ fn settings_and_home_keep_music_running_until_explicit_return() {
     ui.enable_usb();
     ui.equalizer().restore(None, false, Default::default());
     for event in [
-        Event::Rotate(4),
+        Event::Rotate(3),
         Event::Select,
         Event::Rotate(1),
         Event::Select,
@@ -2774,7 +2774,7 @@ fn emmc_settings_survive_cold_boot() {
         panic!("shutdown did not quiesce");
     }
     fn edit(n: &mut Nano, delta: i32) {
-        for event in [Rotate(4), Select, Rotate(4), Select, Rotate(delta), Select] {
+        for event in [Rotate(3), Select, Rotate(4), Select, Rotate(delta), Select] {
             settle(n, event, "startup volume");
         }
     }
@@ -2786,7 +2786,7 @@ fn emmc_settings_survive_cold_boot() {
         for _ in 0..24 {
             step(n, "release wheel at Home");
         }
-        settle(n, Rotate(-4), "Player");
+        settle(n, Rotate(-3), "Player");
     }
 
     let mut n = cold_boot(EmmcImage::formatted());
@@ -2847,7 +2847,7 @@ fn emmc_settings_save_counts() {
         malformed[byte] = 0;
     }
 
-    for event in [Rotate(4), Select, Select, Rotate(2), Select] {
+    for event in [Rotate(3), Select, Select, Rotate(2), Select] {
         settle(&mut nano, event, "commit 30-second screen timeout");
     }
     expect_counts(&mut nano, 0x1236, [0, 0]);
@@ -2876,7 +2876,7 @@ fn emmc_settings_save_counts() {
 
     let mut nano = boot(storage.with_short_transfer(24, RECORD, 64));
     expect_counts(&mut nano, 0x123c, [0, 0]);
-    for event in [Rotate(4), Select, Select, Rotate(-1), Select] {
+    for event in [Rotate(3), Select, Select, Rotate(-1), Select] {
         settle(&mut nano, event, "edit timeout before write fault");
     }
     nano.run(75_000_000).unwrap();
@@ -2897,7 +2897,7 @@ fn emmc_settings_interrupted_idle_writes() {
     const ROOT: u32 = FAT_MIRROR + 3936;
     const RECORD: u32 = ROOT + 1;
     const IDLE_SAVE: u32 = 75_000_000; // 3.125 seconds at 48 MHz
-    const TIMEOUT_EDITOR: [Event; 3] = [Rotate(4), Select, Select];
+    const TIMEOUT_EDITOR: [Event; 3] = [Rotate(3), Select, Select];
 
     let image = player_image();
     let cold_boot = |storage| {

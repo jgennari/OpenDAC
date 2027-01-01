@@ -204,6 +204,7 @@ Settings last for the current session. Turn to choose a setting, click to open i
 - **Screen Timeout** offers Always On (default), 15, 30 or 60 seconds. Play wakes and pauses running audio. When paused or silent, the first input only wakes the display.
 - **Auto Advance** is On by default. Turn it Off to stop at the end of the current track. Previous and Next still work.
 - **Volume Limit** caps the player’s digital gain at 25%, 50%, 75% or 100% (default). Playback starts at 15% gain. Lowering the limit also lowers any current gain above the cap.
+- **Equalizer** opens the playback EQ in v0.7.4 and later. Hold the wheel or press **Esc** from its overview to return to Settings. **Rebuild Library** is the next card.
 
 ## Headless verification
 

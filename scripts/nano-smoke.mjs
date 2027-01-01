@@ -17,8 +17,8 @@ const [major, minor, patch] = release?.slice(1).split('.').map(Number) ?? [];
 // Local distribution builds use v0.0.0. Imported files have no reliable version label.
 const checkLiveTools = release === 'v0.0.0' || major > 0 || minor > 3
     || (minor === 3 && patch >= 2) || process.env.NANO_SMOKE_LIVE_TOOLS === '1';
-const hasSoundMenu = release === 'v0.0.0' || major > 0 || minor > 7
-    || (minor === 7 && patch >= 3);
+const checkSettingsEq = release === 'v0.0.0' || major > 0 || minor > 7
+    || (minor === 7 && patch >= 4) || process.env.NANO_SMOKE_SETTINGS_EQ === '1';
 const timeout = 35_000;
 const mount = '/opendac/';
 const captureModule = '__nano-smoke-capture.js';
@@ -34,8 +34,8 @@ const types = {
     '.woff2': 'font/woff2',
 };
 
-async function homeReference(name) {
-    const bytes = await readFile(new URL(`../src/ui/display/reference/${name}.mono`, import.meta.url));
+async function homeReference(path) {
+    const bytes = await readFile(new URL(path, import.meta.url));
     return [...bytes].map((byte) => byte.toString(2).padStart(8, '0')).join('');
 }
 
@@ -197,6 +197,39 @@ function differentOled(before, after) {
     return false;
 }
 
+async function verifySettingsEqualizer(page, { stableOled, select, toolsCard }) {
+    const matchesRows = (frame, x, y, width, rows) => rows.every((bits, row) => {
+        const start = 128 * (y + row) + x;
+        return frame.slice(start, start + width) === bits.toString(2).padStart(width, '0');
+    });
+    const isEqualizerCard = (frame) => matchesRows(frame, 24, 24, 28,
+        [0xf3019ef, 0x8482508, 0xe4825ce, 0x8582508, 0xf381908]); // EQ OFF
+    const isEqualizerOverview = (frame) => matchesRows(frame, 112, 0, 14,
+        [0x19ef, 0x2508, 0x25ce, 0x2508, 0x1908].map((bits) => 0x3fff ^ bits)); // Inverted OFF
+    async function rotate(key, before, label) {
+        await page.keyboard.press(key);
+        return stableOled(label, (frame) => differentOled(before, frame));
+    }
+    const usb = await rotate('ArrowDown', toolsCard, 'USB on Home');
+    const settingsCard = await rotate('ArrowDown', usb, 'Settings on Home');
+    await select();
+    let setting = await stableOled('Settings list', (frame) => differentOled(settingsCard, frame));
+    for (let index = 1; index < 6; index++) {
+        setting = await rotate('ArrowDown', setting, `Settings card at index ${index}`);
+    }
+    await page.keyboard.press('ArrowDown');
+    await stableOled('Settings Equalizer at index 6', isEqualizerCard);
+    await select();
+    await stableOled('Equalizer overview', isEqualizerOverview);
+    await page.keyboard.press('Escape');
+    await stableOled('Equalizer Back returns to Settings', isEqualizerCard);
+    await page.keyboard.press('Escape');
+    await stableOled('Settings Back returns to Home', (frame) => frame === settingsCard);
+    await rotate('ArrowUp', settingsCard, 'USB on Home after Settings');
+    await page.keyboard.press('ArrowUp');
+    await stableOled('Tools on Home after Settings', (frame) => frame === toolsCard);
+}
+
 async function smoke(page, url, errors, fixtures) {
     const canvas = page.locator('#opendac');
     const input = page.locator('#firmware-files');
@@ -280,9 +313,10 @@ async function smoke(page, url, errors, fixtures) {
         console.log(`PASS: Imported ${images.length} compiled firmware files without booting`);
     }
 
-    const legacyHome = await homeReference('battery-home');
-    const soundHome = await homeReference('battery-home-sound');
-    const expectedHomes = release ? [hasSoundMenu ? soundHome : legacyHome] : [legacyHome, soundHome];
+    const fourCardHome = await homeReference('../src/ui/display/reference/battery-home.mono');
+    const v073Home = await homeReference('../sim/tests/fixtures/v073-battery-home.mono');
+    const expectedHomes = release ? [release === 'v0.7.3' ? v073Home : fourCardHome]
+        : checkSettingsEq ? [fourCardHome] : [fourCardHome, v073Home];
     const traces = new Set();
     let primaryHome;
     for (const [index, image] of images.entries()) {
@@ -313,7 +347,7 @@ async function smoke(page, url, errors, fixtures) {
         await page.keyboard.press('ArrowDown');
         let rotated = await stableOled(`firmware ${index} wheel navigation`,
             (frame) => differentOled(home, frame));
-        if (home === soundHome) {
+        if (home === v073Home) {
             const sound = rotated;
             await page.keyboard.press('ArrowDown');
             rotated = await stableOled(`firmware ${index} Tools card`,
@@ -329,6 +363,9 @@ async function smoke(page, url, errors, fixtures) {
         const fileHash = createHash('sha256').update(await readFile(image)).digest('hex');
         traces.add(home + rotated + selected);
         console.log(`PASS: ${image} (SHA-256 ${fileHash}) booted and navigated. OLED home ${describe(home)}, wheel ${describe(rotated)}, select ${describe(selected)}`);
+        if (index === 0 && checkSettingsEq) {
+            await verifySettingsEqualizer(page, { stableOled, select, toolsCard: rotated });
+        }
         if (index === 0 && checkLiveTools) {
             await select();
             await stableOled('Tools list', (frame) => frame === selected);

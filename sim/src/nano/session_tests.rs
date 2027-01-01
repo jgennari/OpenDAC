@@ -45,8 +45,7 @@ fn open_album(nano: &mut Nano, seq: &mut u16) {
     control_input(nano, seq, Event::Select);
 }
 
-// Sound adds a Home entry between Player and Tools on the linked Nano player.
-const HOME_PLAYER_TO_USB: i32 = 3;
+const HOME_PLAYER_TO_USB: i32 = 2;
 
 fn select_usb_file_from_home(nano: &mut Nano, seq: &mut u16) {
     for event in [

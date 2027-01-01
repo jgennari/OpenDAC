@@ -187,7 +187,26 @@ fn channel_gains(pcm: &[i16]) -> [f64; 2] {
 // pixels such as the plot, battery, and playback progress.
 fn text_pixels(label: &str) -> (usize, [u128; 5]) {
     match label {
-        "SOUND" => (24, [0x73252e, 0x84a5a9, 0x64a569, 0x14a529, 0xe3192e]),
+        "SETTINGS" => (
+            36,
+            [
+                0x77bbba4e7,
+                0x841113508,
+                0x671112d66,
+                0x141112521,
+                0xe7913a4ee,
+            ],
+        ),
+        "SCAN SD CARD" => (
+            57,
+            [
+                0xe73240ee0399ce,
+                0x1084b4109042529,
+                0xc84ac0c90425c9,
+                0x287a4029043d49,
+                0x1c74a41ce03a52e,
+            ],
+        ),
         "EQ OFF" => (28, [0xf3019ef, 0x8482508, 0xe4825ce, 0x8582508, 0xf381908]),
         "OFF" => (14, [0x19ef, 0x2508, 0x25ce, 0x2508, 0x1908]),
         "ON" => (9, [0xc9, 0x12d, 0x12b, 0x129, 0xc9]),
@@ -394,11 +413,17 @@ fn open_bass_reduction(nano: &mut Nano) -> Vec<i16> {
     for phase in ["Files", "Library", "Home"] {
         gesture(nano, Back, phase);
     }
-    gesture(nano, Rotate(1), "Sound after Player");
-    require_text(nano, "SOUND", 24, 9, 2, false);
+    gesture(nano, Rotate(3), "highlight Settings on Home");
+    gesture(nano, Select, "open Settings");
+    gesture(nano, Rotate(6), "highlight Equalizer");
+    require_text(nano, "SETTINGS", 2, 0, 1, false);
+    require_text(nano, "EQ OFF", 24, 24, 1, false);
+    gesture(nano, Rotate(1), "highlight Rebuild Library");
+    require_text(nano, "SCAN SD CARD", 24, 24, 1, false);
+    gesture(nano, Rotate(-1), "return to Equalizer");
     require_text(nano, "EQ OFF", 24, 24, 1, false);
 
-    gesture(nano, Select, "open Sound");
+    gesture(nano, Select, "open Equalizer");
     for _ in 0..40 {
         if shows(nano, "PRESETS", 2, 25, 1, true) {
             break;
@@ -513,7 +538,7 @@ fn peq_listener_flow_during_playback() {
         "saved profile dry",
     );
     gesture(&mut nano, Back, "leave EQ from a saved state");
-    require_text(&nano, "SOUND", 24, 9, 2, false);
+    require_text(&nano, "SETTINGS", 2, 0, 1, false);
     require_text(&nano, "USER 01", 24, 24, 1, false);
     assert_shelf(
         &capture(&mut nano, "wet restored on exit"),

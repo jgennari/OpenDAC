@@ -12,6 +12,7 @@ Requires Node.js, flac and the Playwright cache initialized by scripts/web-smoke
 Set WEB_SMOKE_CHROME to use a specific Chrome/Chromium executable.
 Set NANO_SMOKE_ROLLBACK to a prior release image to verify rollback and restoration.
 Set NANO_SMOKE_LIVE_TOOLS=1 to check Live Signal Tools on the first explicitly imported image.
+Set NANO_SMOKE_SETTINGS_EQ=1 to check Settings Equalizer on the first explicitly imported image.
 USAGE
 }
 
@@ -28,7 +29,7 @@ fi
 if [ "$#" -eq 0 ]; then
     image=$(CARGO_TARGET_DIR= "$scripts/player.sh" path)
     set -- "$image"
-    export NANO_SMOKE_LIVE_TOOLS=1
+    export NANO_SMOKE_LIVE_TOOLS=1 NANO_SMOKE_SETTINGS_EQ=1
 fi
 if [ "${1:-}" = --release ]; then
     if [ "$#" -ne 2 ] || [ -z "$2" ]; then

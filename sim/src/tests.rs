@@ -141,6 +141,16 @@ fn desktop_release_player_import_rollback_restore() {
         ..Default::default()
     });
     ui.render(&mut battery_home);
+    let v073 = include_bytes!("../tests/fixtures/v073-battery-home.mono");
+    let v073_home = opendac::device_protocol::framebuffer(&std::array::from_fn(|index| {
+        let x = index % 128;
+        let page = index / 128;
+        (0..8).fold(0, |byte, bit| {
+            let row = page * 8 + bit;
+            let pixel = (v073[row * 16 + x / 8] >> (7 - x % 8)) & 1;
+            byte | (pixel << bit)
+        })
+    }));
     let blank = Framebuffer::default();
     let mut input = DesktopInput::new(Instant::now());
     let panel = Panel::new(1, input.orientation);
@@ -166,7 +176,7 @@ fn desktop_release_player_import_rollback_restore() {
             assert_eq!(input.firmware.error(), None, "{phase}");
             let guest = input.firmware.running.as_ref().unwrap();
             assert!(guest.deadline().is_some(), "{phase}: guest halted");
-            if guest.frame == home || guest.frame == battery_home {
+            if guest.frame == home || guest.frame == battery_home || guest.frame == v073_home {
                 let rendered =
                     panel.draw_nano(&guest.frame, guest.steps, None, false, Loader::Ready);
                 assert!(

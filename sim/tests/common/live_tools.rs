@@ -43,7 +43,7 @@ impl Player {
     }
 
     fn tools(&mut self, item: i32) {
-        self.navigate(&[Event::Rotate(2), Event::Select, Event::Rotate(item)]);
+        self.navigate(&[Event::Rotate(1), Event::Select, Event::Rotate(item)]);
     }
 
     fn start(&mut self) {
@@ -268,14 +268,14 @@ fn gpio_detents_at_offset(offset: u32) {
 fn linked_live_tone_controls_and_volume_limit() {
     let mut p = Player::new();
     p.navigate(&[
-        Event::Rotate(4),
+        Event::Rotate(3),
         Event::Select, // Settings
         Event::Rotate(3),
         Event::Select, // Volume limit
         Event::Rotate(-3),
         Event::Select, // 25%
         Event::Back,
-        Event::Rotate(-4), // back to Player
+        Event::Rotate(-3), // back to Player
     ]);
     p.tools(0);
     let list = *p.nano.frame();

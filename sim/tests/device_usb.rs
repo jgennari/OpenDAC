@@ -155,7 +155,7 @@ fn nano_device_round_trip() {
     let actions = [
         ("Open Library", Event::Select),
         ("Back to Player", Event::Back),
-        ("Home Tools", Event::Rotate(2)),
+        ("Home Tools", Event::Rotate(1)),
         ("Open Tools", Event::Select),
         ("Open Sine Tone", Event::Select),
         ("Increase tone frequency", Event::Rotate(1)),
@@ -166,7 +166,7 @@ fn nano_device_round_trip() {
         ("Open Screen Timeout", Event::Select),
         ("Back to Settings", Event::Back),
         ("Back to Home Settings", Event::Back),
-        ("Return to Player", Event::Rotate(-4)),
+        ("Return to Player", Event::Rotate(-3)),
     ];
     for (stage, event) in actions {
         assert_eq!(ui.nano_input(event), None, "{stage}: requested playback");

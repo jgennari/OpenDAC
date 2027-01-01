@@ -817,7 +817,7 @@ fn linked_music_tools_music_transition() {
             nano.run(5_000_000).unwrap();
         }
         assert_eq!(*nano.frame(), home);
-        for event in [Event::Rotate(2), Event::Select, Event::Play] {
+        for event in [Event::Rotate(1), Event::Select, Event::Play] {
             device_input(&mut nano, seq, event);
             seq += 1;
             nano.run(5_000_000).unwrap();
@@ -848,7 +848,7 @@ fn linked_music_tools_music_transition() {
             }
         }
         assert_ne!(*nano.frame(), tools_home);
-        device_input(&mut nano, seq, Event::Rotate(-2));
+        device_input(&mut nano, seq, Event::Rotate(-1));
         seq += 1;
         nano.run(5_000_000).unwrap();
         assert_eq!(*nano.frame(), home);
