@@ -10,6 +10,8 @@ OpenDAC is Rust firmware for the **FiiO SNOWSKY Echo Nano**. The Nano uses a [Ro
 
 [Milestones](https://github.com/jgennari/OpenDAC/milestones) · [Issues](https://github.com/jgennari/OpenDAC/issues) · [Discussions](https://github.com/jgennari/OpenDAC/discussions) · [Live Signal Tools](docs/firmware/live-tools.md) · [Explore the signals](docs/development/audio.md) · [See the hardware results](#on-the-nano)
 
+For an **experimental first install**, open [OpenDAC.io](https://opendac.io/) in desktop Chrome or Edge and choose **Install on Nano**. Read the [backup and restore guide](docs/deploy.md#website-first-install-and-restore) first. The installer supports recognized stock SW 1.6.0 on HW 1.0.0. Browser tests use a simulated Loader. A failed write can leave the Nano unusable.
+
 ## Player screens
 
 Browse folders under **Player → Files** or find music by artist and album. On Nano hardware, click **Files** to choose **SD Card** or **Internal Storage**, then click the chosen source to browse it. Internal Storage can be selected with no SD card inserted. Switching sources stops the current stream and remounts the chosen volume. The desktop and web emulators open the SD card directly. Linked tests can also attach a virtual eMMC. Play WAV, FLAC and MP3 files. The same rounded highlight follows the wheel in the storage selector, artist and album lists, and track lists. The play icon marks the track you hear.

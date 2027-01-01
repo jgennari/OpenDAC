@@ -21,7 +21,7 @@ out=target/web
 mkdir -p "$out"
 stage=$(mktemp -d "$out/.opendac-web.XXXXXX")
 lock="$out/.opendac-web.lock"
-assets=(index.html app.js nano-worker.js style.css THIRD_PARTY_NOTICES.txt LIBERATION-FONTS-LICENSE.txt)
+assets=(index.html app.js installer.js rockusb.js slots.js nano-worker.js style.css THIRD_PARTY_NOTICES.txt LIBERATION-FONTS-LICENSE.txt)
 outputs=("${assets[@]}" pkg)
 locked=
 published=
@@ -57,7 +57,7 @@ mkdir -p "$stage/new/pkg" "$stage/old"
     target/wasm32-unknown-unknown/release/opendac-sim.wasm
 test -s "$stage/new/pkg/opendac_sim.js"
 test -s "$stage/new/pkg/opendac_sim_bg.wasm"
-cp sim/web/index.html sim/web/app.js sim/web/nano-worker.js sim/web/style.css "$stage/new/"
+cp sim/web/index.html sim/web/app.js sim/web/installer.js sim/web/rockusb.js sim/web/slots.js sim/web/nano-worker.js sim/web/style.css "$stage/new/"
 cp THIRD_PARTY_NOTICES.md "$stage/new/THIRD_PARTY_NOTICES.txt"
 cp sim/web/fonts/LICENSE "$stage/new/LIBERATION-FONTS-LICENSE.txt"
 

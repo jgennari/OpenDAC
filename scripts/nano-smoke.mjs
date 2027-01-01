@@ -1,3 +1,4 @@
+import { smokeInstaller } from "./web-smoke-installer.mjs";
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -522,6 +523,7 @@ async function smokeUnavailableRelease(browser, url, errors, scenario) {
         await run.click();
         await page.waitForFunction(() => document.querySelector('#opendac').dataset.mode === 'nano');
         assert.deepEqual(errors, []);
+        assert.ok(await page.locator('#installer-launch').isDisabled(), 'Local imports must never enable installation');
         console.log(`PASS: Local player.bin import and Run worked after the ${scenario}`);
     } finally {
         await page.context().close();
@@ -552,6 +554,7 @@ try {
     });
     if (release) {
         await page.context().close();
+        await smokeInstaller(browser, url, pathToFileURL(resolve(build) + sep));
         for (const scenario of [
             'missing binary', 'corrupt binary', 'oversize manifest', 'oversize binary',
             'invalid slot with matching SHA-256', 'invalid companion with matching SHA-256',

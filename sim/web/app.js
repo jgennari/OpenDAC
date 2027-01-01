@@ -1,3 +1,5 @@
+import { configureInstaller } from "./installer.js";
+
 const status = document.querySelector("#startup-status");
 const canvas = document.querySelector("#opendac");
 const controls = new Set([
@@ -147,6 +149,7 @@ function configureFirmware(wasm) {
       try {
         const bytes = await readReleaseFirmware(expectedVersion, wasm.player_max_bytes());
         const value = registerFirmware(expectedVersion, bytes, wasm.load_release_player);
+        configureInstaller(expectedVersion, bytes);
         version.value = value;
         if (canvas.dataset.mode !== "device") {
           wasm.select_nano_firmware(Number(value));

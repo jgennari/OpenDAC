@@ -8,7 +8,7 @@ trap 'exit 1' HUP INT TERM
 mkdir -p "$repo/scripts" "$repo/bin" "$repo/sim/web/fonts"
 cp scripts/mac-app.sh scripts/web.sh "$repo/scripts/"
 cd "$repo"
-for source in index.html app.js nano-worker.js style.css fonts/LICENSE; do
+for source in index.html app.js installer.js rockusb.js slots.js nano-worker.js style.css fonts/LICENSE; do
     printf 'new %s\n' "$source" > "sim/web/$source"
 done
 printf 'notices\n' > THIRD_PARTY_NOTICES.md

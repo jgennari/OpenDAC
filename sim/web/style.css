@@ -523,6 +523,7 @@ kbd {
   margin-bottom: 1rem;
 }
 
+#installer-launch,
 .installer button,
 .installer input::file-selector-button {
   min-height: 2.75rem;
@@ -535,6 +536,7 @@ kbd {
   font-weight: 650;
 }
 
+#installer-launch:not(:disabled),
 .installer button:not(:disabled),
 .installer input:not(:disabled)::file-selector-button {
   cursor: pointer;
@@ -545,16 +547,19 @@ kbd {
   background: #ebe8df;
 }
 
+#installer-launch,
 .installer button.installer-primary {
   border-color: var(--accent);
   background: var(--accent);
   color: white;
 }
 
+#installer-launch:hover:not(:disabled),
 .installer button.installer-primary:hover:not(:disabled) {
   background: #842b1d;
 }
 
+#installer-launch:disabled,
 .installer button:disabled,
 .installer input:disabled::file-selector-button {
   border-color: var(--line);

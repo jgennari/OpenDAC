@@ -18,6 +18,9 @@ const supported = globalThis.isSecureContext && desktopBrowser
   && typeof ui.dialog.showModal === "function";
 const driverHelp = "Your OS may require a compatible USB driver or USB permissions.";
 
+if (!supported) ui.launch.textContent = "Install via desktop Chrome or Edge";
+ui.launch.title = supported ? "First install or restore on Echo Nano HW 1.0.0" : "Requires WebUSB over HTTPS";
+
 let release;
 let phase = "intro";
 let busy = false;

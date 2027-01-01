@@ -53,3 +53,7 @@ import a local image from the firmware panel.
 
 The panel embeds [Liberation Sans Bold 2.1.5](https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5)
 under the [SIL Open Font License](fonts/LICENSE).
+
+## Website installer
+
+Only a verified website release enables **Install on Nano**. See [first install and restore](../../docs/deploy.md#website-first-install-and-restore). Run `node --test scripts/tests/{rockusb,slots}.test.mjs` from the repository root for the transport and transaction tests. The release browser smoke test supplies an in-memory USB device and a synthetic stock image. It never opens physical USB hardware.
