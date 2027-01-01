@@ -2,7 +2,8 @@
 
 The Nano UI exposes its board boundary through `Ui::equalizer()`. Call
 `Equalizer::restore` during startup to supply the saved selection and expose
-the Sound Home card after Player. Keep an invalid row and disable the saved
+the Equalizer row in Settings, just above Rebuild Library. Back returns to
+that row. Keep an invalid row and disable the saved
 preference for a missing or changed source. The library shortcut remains an
 optional caller through `Ui::open_equalizer`. The USB DAC keeps its controls and
 shows skipped when PEQ has been requested.

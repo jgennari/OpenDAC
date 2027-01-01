@@ -48,15 +48,15 @@ Build and replay with `./scripts/build-dist.sh --verify`. Run `cargo test --offl
 
 The ten-band EQ supports local playback at 44.1, 48, 88.2 and 96 kHz. It processes FLAC, native and resampled MP3, and 48 kHz stereo PCM16 WAV. USB DAC and signal tools bypass EQ. If playback cannot sustain all ten filters, **SKIP** indicates that filtering stopped and the player retained safety attenuation.
 
-| ![Sound selected on Home with EQ off](docs/simulator/screens/v073/sound.png) | ![Bass Boost highlighted in Built In](docs/simulator/screens/v073/presets.png) | ![Studio 01 enabled with −5.9 dB preamp](docs/simulator/screens/v073/overview.png) |
+| ![Equalizer selected in Settings](docs/simulator/screens/v074/equalizer.png) | ![Bass Boost highlighted in Built In](docs/simulator/screens/v073/presets.png) | ![Studio 01 enabled with −5.9 dB preamp](docs/simulator/screens/v073/overview.png) |
 |:---:|:---:|:---:|
-| Sound | Built-in presets | EQ overview |
+| Settings → Equalizer | Built-in presets | EQ overview |
 
 | ![First three peak filters at 65, 330 and 1250 Hz](docs/simulator/screens/v073/bands.png) | ![Band gain set to +5.0 dB](docs/simulator/screens/v073/gain.png) | ![Response curve with a band selected](docs/simulator/screens/v073/response.png) |
 |:---:|:---:|:---:|
 | Edit bands | Gain | Frequency response |
 
-Open **Home → Sound → Presets → Built In** and select a profile. EQ starts off on a fresh player. Scrolling leaves the sound unchanged. Choose **Enable + Apply** to hear the preset. On the overview, press Previous for the dry comparison and Next to return to the filtered sound. Select a numbered band from the list or response graph. Turn the wheel to preview a value, click to set it or hold to undo. Save the draft to keep it after leaving Sound.
+Open **Settings → Equalizer → Presets → Built In** and select a profile. EQ starts off on a fresh player. Scrolling leaves the sound unchanged. Choose **Enable + Apply** to hear the preset. On the overview, press Previous for the dry comparison and Next to return to the filtered sound. Select a numbered band from the list or response graph. Turn the wheel to preview a value, click to set it or hold to undo. Save the draft to keep it after leaving Equalizer.
 
 To try the design’s six-band example, copy [STUDIO01.txt](docs/development/STUDIO01.txt) to the `/EQ` folder on Internal or SD and open Presets. It uses −5.9 dB of preamp trim for the 48 kHz reference curve. Slots 07–10 remain available. The [renderer notes](docs/development/073-peq-renderer.md) explain the timing limit and SKIP indicator. Discovery skips macOS AppleDouble sidecars whose names start with `._`.
 

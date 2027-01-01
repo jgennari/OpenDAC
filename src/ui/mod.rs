@@ -360,10 +360,14 @@ impl Ui {
             self.setting = EQUALIZER_SETTING;
             self.rebuild_accepted = false;
         }
+        self.enter_equalizer();
+        true
+    }
+
+    fn enter_equalizer(&mut self) {
         self.peq_return = self.page;
         self.page = Page::Equalizer;
         self.peq.enter();
-        true
     }
 
     /// Apply a Nano control input and return the signal requested by Play.
@@ -680,7 +684,7 @@ impl Ui {
             (Page::Settings, Event::Select)
                 if self.peq.available && self.setting == EQUALIZER_SETTING =>
             {
-                self.open_equalizer();
+                self.enter_equalizer();
             }
             (Page::Settings, Event::Select) => {
                 self.setting_edit = self.setting_value();
