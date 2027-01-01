@@ -110,11 +110,11 @@ jobs:
           source_base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$version"
           notes+=$'\n\n'
           notes+="Download [$player]($release_base/$player) directly and drop it onto the Virtual Nano window."
-          if [[ "$player_size" == "$((11 * 1024 * 1024))" ]] &&
-            cmp -s <(printf Rockchip) <(dd if="$player" bs=1 skip=16 count=8 2>/dev/null) &&
-            cmp -s <(printf RKnanoFW) <(dd if="$player" bs=1 skip=504 count=8 2>/dev/null); then
-            notes+=" This same 11 MiB RKnanoFW image is intended for the primary slot on Echo Nano HW 1.0.0. Installation is experimental and intended for bench use. Recovery and electrical behavior remain unverified. This is not a retail update. Review the [bench deployment guide]($source_base/docs/deploy.md) before installing."
-          fi
+          # Do not publish a historical emulator-only container under a hardware label.
+          [[ "$player_size" == "$((11 * 1024 * 1024))" ]]
+          cmp -s <(printf Rockchip) <(dd if="$player" bs=1 skip=16 count=8 2>/dev/null)
+          cmp -s <(printf RKnanoFW) <(dd if="$player" bs=1 skip=504 count=8 2>/dev/null)
+          notes+=" The same 11 MiB RKnanoFW file targets the Echo Nano HW 1.0.0 primary slot. Hardware installation is experimental. This is not a retail update. Flashing can leave the device unusable. Electrical qualification and recovery testing remain incomplete. Read the [deployment guide]($source_base/docs/deploy.md) first."
           notes+=$'\n\n'
           notes+="The [$stem.zip]($release_base/$stem.zip) includes the same image and its notices. See the [third-party notices]($source_base/THIRD_PARTY_NOTICES.md)."
           gh release create "$version" --repo "$GITHUB_REPOSITORY" --verify-tag \
