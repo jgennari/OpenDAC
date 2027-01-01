@@ -22,6 +22,7 @@ pub(super) use opendac::nano_layout::{
 const CAL_SLOT_BYTES: usize = CAL_RETAINED_BYTES as usize;
 const EXTENSION_BYTES: usize = CORE_A_EXTENSION_BYTES as usize;
 const COMPANION_BYTES: usize = opendac::nano_layout::COMPANION_BYTES as usize;
+const COMPANION_ENTRY: usize = HEADER + 8 + 32;
 
 pub(super) struct Image<'a> {
     pub rx: &'a [u8],
@@ -100,9 +101,27 @@ fn vectors(payload: &[u8], limit: usize) -> Result<u32, String> {
     word(payload, 4)
 }
 
-fn candidate(data: &[u8]) -> Result<Image<'_>, String> {
-    const COMPANION_ENTRY: usize = HEADER + 8 + 32;
+pub(super) fn validate_release_slot(data: &[u8]) -> Result<(), String> {
+    if data.len() != SLOT {
+        return Err("invalid Nano slot size".into());
+    }
+    if data[0x30..0x50].split(|&byte| byte == 0).next() != Some(SLOT_LABEL.as_bytes()) {
+        return Err("expected an OpenDAC player slot".into());
+    }
+    if word(data, HEADER + 4)? != 2 || word(data, COMPANION_ENTRY + 8)? as usize != COMPANION_BYTES
+    {
+        return Err("expected a full split player companion".into());
+    }
+    let image = candidate(data)?;
+    let companion = checked_slice(
+        data,
+        (CODE + image.rx.len()).next_multiple_of(4),
+        COMPANION_BYTES,
+    )?;
+    opendac::player_image::verify_companion(image.rx, companion).map_err(Into::into)
+}
 
+fn candidate(data: &[u8]) -> Result<Image<'_>, String> {
     if data.len() != SLOT {
         return Err("invalid Nano slot size".into());
     }
@@ -830,6 +849,48 @@ mod tests {
         data[SPLIT_SOURCE..SPLIT_SOURCE + companion.len()].copy_from_slice(companion);
         data.copy_within(..HEADER, mirror);
         (data, end, mirror)
+    }
+
+    #[test]
+    fn release_requires_the_canonical_player_slot() {
+        let companion = vec![0; COMPANION_BYTES];
+        let (mut data, _, mirror) = split_slot(&companion);
+        let seal_offset = CODE + opendac::nano_layout::COMPANION_CHECKSUM_OFFSET as usize;
+        let header = opendac::player_image::header(&data[CODE..CODE + MAX_RX], &companion).unwrap();
+        data[seal_offset..seal_offset + 4].copy_from_slice(&header[12..]);
+        assert_eq!(SLOT, 11 * 1024 * 1024);
+        validate_release_slot(&data).unwrap();
+        assert!(validate_release_slot(&data[..SLOT - 1]).is_err());
+        data.push(0);
+        assert!(validate_release_slot(&data).is_err());
+        data.pop();
+
+        for offset in [0x1f8, 0x234, mirror, SLOT - 1, SPLIT_SOURCE, seal_offset] {
+            data[offset] ^= 1;
+            assert!(
+                validate_release_slot(&data).is_err(),
+                "slot offset {offset:#x}"
+            );
+            data[offset] ^= 1;
+        }
+
+        let diagnostic = slot(b"EchoLab menu");
+        assert!(decode(&diagnostic).is_ok());
+        assert!(validate_release_slot(&diagnostic).is_err());
+
+        let single = slot_with_size(SLOT_LABEL.as_bytes(), MAX_RX);
+        assert!(decode(&single).is_ok());
+        assert!(validate_release_slot(&single).is_err());
+
+        let (short, _, _) = split_slot(&[0; HEADER]);
+        assert!(decode(&short).is_ok());
+        assert!(validate_release_slot(&short).is_err());
+
+        let image = decode(&data).unwrap();
+        let header = opendac::player_image::header(image.rx, &companion).unwrap();
+        let legacy = [header.as_slice(), image.rx, &companion].concat();
+        assert!(decode(&legacy).is_ok());
+        assert!(validate_release_slot(&legacy).is_err());
     }
 
     #[test]

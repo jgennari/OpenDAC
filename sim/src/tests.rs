@@ -105,24 +105,22 @@ fn cli_firmware_paths_boot_and_cycle_with_device_available() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-#[ignore = "requires two local public OpenDAC player binaries"]
+#[ignore = "requires a local OpenDAC player slot and a prior player image"]
 fn desktop_release_player_import_rollback_restore() {
-    use opendac::{nano_layout::RX_BYTES, ui::Ui};
+    use opendac::ui::Ui;
 
     let player = |variable| {
         let path = PathBuf::from(
             std::env::var_os(variable)
-                .unwrap_or_else(|| panic!("set {variable} to a local player .bin")),
+                .unwrap_or_else(|| panic!("set {variable} to a local player image")),
         );
-        assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("bin"));
         let bytes = std::fs::read(&path)
             .unwrap_or_else(|error| panic!("{variable} ({}): {error}", path.display()));
-        if variable == "OPENDAC_DESKTOP_RELEASE_PLAYER" || bytes.len() != RX_BYTES as usize {
-            opendac::player_image::decode(&bytes).expect("expected paired player");
-        }
         (path, bytes)
     };
     let (release, release_bytes) = player("OPENDAC_DESKTOP_RELEASE_PLAYER");
+    opendac_sim::nano::validate_release_slot(&release_bytes)
+        .expect("expected canonical release player slot");
     let (previous, previous_bytes) = player("OPENDAC_DESKTOP_PREVIOUS_PLAYER");
     assert!(
         release_bytes != previous_bytes,

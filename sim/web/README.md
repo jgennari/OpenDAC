@@ -30,7 +30,8 @@ emulator before using them.
 Press Play to enable emulated audio.
 
 Use **Firmware** below the emulator to import an ARM ELF, Nano slot image such
-as `menu.candidate`, or raw Nano RX binary up to 32 MiB. Select an image and
+as `player.bin` or `menu.candidate`, a legacy ODP1 player, or a raw Nano RX
+binary up to 32 MiB. Select an image and
 choose **Run**, or use **Restart** to reboot the active image.
 
 Use **Virtual SD card** to add up to 64 MiB of WAV, MP3 or FLAC files. **Choose
@@ -44,7 +45,9 @@ keyboard help, and emulator startup in Chromium.
 
 CI marks release pages with the `opendac-firmware` meta tag and serves
 `firmware/latest.json` and `firmware/player.bin` alongside them. The browser
-checks the manifest version, binary size, and SHA-256 before booting. Verification
+checks the manifest version, the exact 11 MiB size, and SHA-256. The emulator
+validates the canonical RKnanoFW primary player slot and the full companion
+against its resident checksum before booting. Verification
 uses Web Crypto over HTTPS or on localhost. If the release fails to load,
 import a local image from the firmware panel.
 

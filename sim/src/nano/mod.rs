@@ -24,6 +24,11 @@ pub fn validate(data: &[u8]) -> Result<(), String> {
     image::decode(data).map(|_| ())
 }
 
+/// Check the canonical primary player slot required for release auto-boot.
+pub fn validate_release_slot(data: &[u8]) -> Result<(), String> {
+    image::validate_release_slot(data)
+}
+
 /// Verify a virtual card before a firmware version has been selected.
 pub fn validate_sd(files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
     sd::Sd::default().mount(files)

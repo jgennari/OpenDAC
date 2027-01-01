@@ -24,7 +24,7 @@ async function fetchFirmwareAsset(name) {
   return response;
 }
 
-async function readReleaseFirmware(expectedVersion, maxBytes) {
+async function readReleaseFirmware(expectedVersion, slotBytes) {
   if (!/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(expectedVersion)) {
     throw new Error("The page has an invalid firmware version.");
   }
@@ -40,18 +40,35 @@ async function readReleaseFirmware(expectedVersion, maxBytes) {
   }
   if (typeof release.commit !== "string" || !/^[0-9a-f]{40}$/.test(release.commit)
       || typeof release.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(release.sha256)
-      || !Number.isSafeInteger(release.size) || release.size <= 0 || release.size > maxBytes) {
+      || release.size !== slotBytes) {
     throw new Error("The firmware manifest has an invalid commit, SHA-256 or size.");
   }
   const image = await fetchFirmwareAsset("player.bin");
-  const bytes = new Uint8Array(await image.arrayBuffer());
-  if (bytes.byteLength !== release.size) {
-    throw new Error(`Firmware size mismatch. Expected ${release.size} bytes, received ${bytes.byteLength}.`);
+  const bytes = new Uint8Array(slotBytes);
+  const reader = image.body?.getReader();
+  let received = 0;
+  if (reader) {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.byteLength > slotBytes - received) {
+          await reader.cancel();
+          throw new Error(`Firmware size mismatch. Expected ${slotBytes} bytes, received more.`);
+        }
+        bytes.set(value, received);
+        received += value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  if (received !== slotBytes) {
+    throw new Error(`Firmware size mismatch. Expected ${slotBytes} bytes, received ${received}.`);
   }
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const sha256 = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
   if (sha256 !== release.sha256) throw new Error("Firmware SHA-256 mismatch.");
-  if (String.fromCharCode(...bytes.subarray(0, 4)) !== "ODP1") throw new Error("Missing paired firmware header.");
   return bytes;
 }
 
@@ -113,11 +130,11 @@ function configureFirmware(wasm) {
     }
   }
 
-  function registerFirmware(name, bytes) {
+  function registerFirmware(name, bytes, loadFirmware) {
     const labels = Array.from(version.options, (option) => option.text);
     let label = name;
     for (let copy = 2; labels.includes(label); copy++) label = `${name} (${copy})`;
-    wasm.load_nano_firmware(label, bytes);
+    loadFirmware(label, bytes);
     const value = String(nextIndex++);
     version.add(new Option(label, value));
     version.options[0].text = "Choose a firmware version";
@@ -129,7 +146,7 @@ function configureFirmware(wasm) {
       status.textContent = "Loading latest firmware…";
       try {
         const bytes = await readReleaseFirmware(expectedVersion, wasm.player_max_bytes());
-        const value = registerFirmware(expectedVersion, bytes);
+        const value = registerFirmware(expectedVersion, bytes, wasm.load_release_player);
         version.value = value;
         if (canvas.dataset.mode !== "device") {
           wasm.select_nano_firmware(Number(value));
@@ -160,7 +177,7 @@ function configureFirmware(wasm) {
             throw new Error("Choose a nonempty image up to 32 MiB.");
           }
           const bytes = new Uint8Array(await file.arrayBuffer());
-          const value = registerFirmware(file.name, bytes);
+          const value = registerFirmware(file.name, bytes, wasm.load_nano_firmware);
           firstValue ??= value;
           imported++;
         } catch (error) {

@@ -118,13 +118,23 @@ pub(super) fn show_sd_result(count: usize, result: Result<(), String>) {
 
 #[wasm_bindgen]
 pub fn player_max_bytes() -> u32 {
-    opendac::player_image::MAX_BYTES as u32
+    opendac::nano_layout::SLOT_BYTES as u32
 }
 
 #[wasm_bindgen]
 pub fn load_nano_firmware(name: String, bytes: Uint8Array) -> Result<(), JsValue> {
     let bytes = bytes.to_vec();
     nano::validate(&bytes).map_err(|error| JsValue::from_str(&error))?;
+    send(AppEvent::Register(name, bytes))
+}
+
+#[wasm_bindgen]
+pub fn load_release_player(name: String, bytes: Uint8Array) -> Result<(), JsValue> {
+    if bytes.length() != player_max_bytes() {
+        return Err(JsValue::from_str("invalid Nano slot size"));
+    }
+    let bytes = bytes.to_vec();
+    nano::validate_release_slot(&bytes).map_err(|error| JsValue::from_str(&error))?;
     send(AppEvent::Register(name, bytes))
 }
 

@@ -453,21 +453,50 @@ async function newSmokePage(browser, url, errors, expectedMissing) {
     return page;
 }
 
-async function smokeUnavailableRelease(browser, url, errors, missing) {
+async function smokeUnavailableRelease(browser, url, errors, scenario) {
     const imageUrl = new URL('firmware/player.bin', url).href;
+    const manifestUrl = new URL('firmware/latest.json', url).href;
+    const missing = scenario === 'missing binary';
     const page = await newSmokePage(browser, url, errors, missing ? imageUrl : undefined);
     try {
-        const description = missing ? 'missing release binary' : 'corrupt release binary';
         const original = await readFile(images[0]);
         const modified = Buffer.from(original);
-        // Keep the size and firmware header valid while breaking manifest digest verification.
-        modified[modified.length - 1] ^= 1;
+        const manifest = JSON.parse(await readFile(resolve(build, 'firmware/latest.json'), 'utf8'));
+        const oversizeManifest = scenario === 'oversize manifest';
+        const invalidSlot = scenario === 'invalid slot with matching SHA-256';
+        const invalidCompanion = scenario === 'invalid companion with matching SHA-256';
+        let expectedError;
+        if (missing) {
+            expectedError = /player\.bin.*HTTP 404/i;
+        } else if (oversizeManifest) {
+            manifest.size++;
+            expectedError = /manifest has an invalid.*size/i;
+        } else if (invalidSlot) {
+            modified[0x1f8] ^= 1;
+            manifest.sha256 = createHash('sha256').update(modified).digest('hex');
+            expectedError = /noncanonical Nano slot layout/i;
+        } else if (invalidCompanion) {
+            const companionOffset = 0x200 + modified.readUInt32LE(0x228) - modified.readUInt32LE(0x200);
+            modified[companionOffset] ^= 1;
+            manifest.sha256 = createHash('sha256').update(modified).digest('hex');
+            expectedError = /resident companion checksum mismatch/i;
+        } else if (scenario === 'oversize binary') {
+            expectedError = /firmware size mismatch/i;
+        } else {
+            // Keep the slot size and header valid while changing the manifest digest.
+            modified[modified.length - 1] ^= 1;
+            expectedError = /SHA-256 mismatch/i;
+        }
+        if (oversizeManifest || invalidSlot || invalidCompanion) {
+            await page.route(manifestUrl, (route) => route.fulfill({ json: manifest }));
+        }
+        const body = scenario === 'oversize binary' ? Buffer.concat([modified, Buffer.alloc(1)]) : modified;
         let requested = false;
         await page.route(imageUrl, (route) => {
             requested = true;
             return missing
                 ? route.fulfill({ status: 404 })
-                : route.fulfill({ contentType: 'application/octet-stream', body: modified });
+                : route.fulfill({ contentType: 'application/octet-stream', body });
         });
         await page.goto(url, { waitUntil: 'load' });
         const releaseError = page.locator('#firmware-release-error');
@@ -475,8 +504,8 @@ async function smokeUnavailableRelease(browser, url, errors, missing) {
         assert.ok(await releaseError.isVisible(), 'Release error must be visible');
         assert.ok(await page.locator('#firmware-import').isVisible(), 'Local firmware import must be visible');
         const error = await releaseError.textContent();
-        assert.ok(requested, `Browser never requested the ${description}`);
-        assert.match(error, missing ? /player\.bin.*HTTP 404/i : /SHA-256 mismatch/i);
+        assert.equal(requested, !oversizeManifest, `Unexpected binary request behavior for ${scenario}`);
+        assert.match(error, expectedError);
         await page.waitForFunction(() => !document.querySelector('#firmware-import').disabled);
         const run = page.locator('#firmware-run');
         const options = page.locator('#firmware-version option');
@@ -484,7 +513,7 @@ async function smokeUnavailableRelease(browser, url, errors, missing) {
         assert.deepEqual(await options.evaluateAll((entries) => entries.map((entry) => entry.value)), ['']);
         await assertFirmwareIdle(page);
         assert.deepEqual(errors, []);
-        console.log(`PASS: ${description} failed closed. ${error}`);
+        console.log(`PASS: ${scenario} failed closed. ${error}`);
 
         await page.locator('#firmware-files').setInputFiles(images[0]);
         await page.waitForFunction(() => !document.querySelector('#firmware-run').disabled);
@@ -493,7 +522,7 @@ async function smokeUnavailableRelease(browser, url, errors, missing) {
         await run.click();
         await page.waitForFunction(() => document.querySelector('#opendac').dataset.mode === 'nano');
         assert.deepEqual(errors, []);
-        console.log(`PASS: Local player.bin import and Run worked after the ${description}`);
+        console.log(`PASS: Local player.bin import and Run worked after the ${scenario}`);
     } finally {
         await page.context().close();
     }
@@ -523,9 +552,12 @@ try {
     });
     if (release) {
         await page.context().close();
-        for (const missing of [true, false]) {
+        for (const scenario of [
+            'missing binary', 'corrupt binary', 'oversize manifest', 'oversize binary',
+            'invalid slot with matching SHA-256', 'invalid companion with matching SHA-256',
+        ]) {
             try {
-                await smokeUnavailableRelease(browser, url, errors, missing);
+                await smokeUnavailableRelease(browser, url, errors, scenario);
             } catch (error) {
                 console.error(error.stack ?? error);
                 failures.push(error.message);
