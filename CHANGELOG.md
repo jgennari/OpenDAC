@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.7.4
+
+- Open **Settings → Equalizer** just above Rebuild Library. The four original Home cards are back in order — Player, Tools, USB and Settings.
+- Hold the wheel from the EQ overview to return to the Equalizer card in Settings. Saved profiles and preferences need no conversion.
+
 ## v0.7.3
 
 ### Ten-band parametric EQ

@@ -10,6 +10,10 @@
 2. **Verify** — Include evidence in `docs/` with the feature commit. Once the feature lands on `main`, mark verified results `- [x]` here and link to the evidence. Track simulator, digital hardware and measured analog checks separately. Leave unverified checks open.
 3. **Release** — Move open items to their next target or Unscheduled. Archive finished milestones [newest first](docs/history/roadmap.md). Update the [baseline](#verified-baseline) and [changelog](CHANGELOG.md).
 
+## v0.7.4 — Equalizer in Settings
+
+- [x] Restore the four Home cards. In Virtual Nano, open [Settings → Equalizer](README.md#local-playback-eq) and verify Back restores the same Settings card.
+
 ## v0.7.3 — Ten-band parametric EQ for local playback
 
 See the [PEQ plan](docs/development/073-peq.md) and [build, simulator and Nano results](docs/verification/v073-peq.md). Start with EQ off. Keep music playing through edits and preserve the listener’s volume limit.
