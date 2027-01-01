@@ -76,11 +76,6 @@ jobs:
             "opendac-simulator-linux-x86_64-$version.tar.gz"
             "opendac-player-$version.zip"
           )
-          notes="$(cat "$RUNNER_TEMP/opendac-release-notes.md")"
-          notes+=$'\n\n'
-          notes+='Try [OpenDAC in your browser](https://opendac.io/) or download the desktop emulator for Apple Silicon, Windows x86-64 or Linux x86-64. Each archive has a matching SHA-256 checksum. The Mac app is ad-hoc signed without Apple notarization. The Windows executable is unsigned.
-
-          **Virtual Nano only.** The player ZIP contains an ODP1 file for Virtual Nano v0.7.3 or later. Never flash this file to a physical Nano. Doing so can leave it unusable.'
           upload=()
           for asset in "${assets[@]}"; do
             read -r recorded_hash recorded_name < "$asset.sha256"
@@ -93,18 +88,35 @@ jobs:
             --arg version "$version" --arg commit "$EXPECTED_COMMIT" --arg sha "$EXPECTED_PLAYER_SHA256" \
             --argjson size "$EXPECTED_PLAYER_SIZE" \
             'length == 1 and (.[0] | .version == $version and .commit == $commit and .sha256 == $sha and .size == $size)'
-          player_size="$(unzip -p "$stem.zip" "$stem.bin" | wc -c | tr -d '[:space:]')"
+          player="$stem.bin"
+          unzip -p "$stem.zip" "$player" > "$player"
+          player_size="$(wc -c < "$player" | tr -d '[:space:]')"
           if [[ "$player_size" != "$EXPECTED_PLAYER_SIZE" ]]; then
-            echo 'The release archive player length differs from the checked player.' >&2
+            echo 'The standalone player length differs from the checked player.' >&2
             exit 1
           fi
-          player_hash="$(unzip -p "$stem.zip" "$stem.bin" | sha256sum | cut -d ' ' -f1)"
-          [[ "$player_hash" == "$EXPECTED_PLAYER_SHA256" ]]
+          printf '%s  %s\n' "$EXPECTED_PLAYER_SHA256" "$player" > "$player.sha256"
+          sha256sum -c "$player.sha256"
+          upload+=("$player" "$player.sha256")
           remote_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$version" --jq .sha)"
           if [[ "$remote_commit" != "$EXPECTED_COMMIT" ]]; then
             echo 'The remote tag no longer points to the verified commit.' >&2
             exit 1
           fi
+          notes="$(cat "$RUNNER_TEMP/opendac-release-notes.md")"
+          notes+=$'\n\n'
+          notes+='Try [OpenDAC in your browser](https://opendac.io/) or download the desktop emulator for Apple Silicon, Windows x86-64 or Linux x86-64. Each download has a matching SHA-256 checksum. The Mac app is ad-hoc signed without Apple notarization. The Windows executable is unsigned.'
+          release_base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$version"
+          source_base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$version"
+          notes+=$'\n\n'
+          notes+="Download [$player]($release_base/$player) directly and drop it onto the Virtual Nano window."
+          if [[ "$player_size" == "$((11 * 1024 * 1024))" ]] &&
+            cmp -s <(printf Rockchip) <(dd if="$player" bs=1 skip=16 count=8 2>/dev/null) &&
+            cmp -s <(printf RKnanoFW) <(dd if="$player" bs=1 skip=504 count=8 2>/dev/null); then
+            notes+=" This same 11 MiB RKnanoFW image is intended for the primary slot on Echo Nano HW 1.0.0. Installation is experimental and intended for bench use. Recovery and electrical behavior remain unverified. This is not a retail update. Review the [bench deployment guide]($source_base/docs/deploy.md) before installing."
+          fi
+          notes+=$'\n\n'
+          notes+="The [$stem.zip]($release_base/$stem.zip) includes the same image and its notices. See the [third-party notices]($source_base/THIRD_PARTY_NOTICES.md)."
           gh release create "$version" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "OpenDAC $version" --generate-notes --notes "$notes" "${upload[@]}"
 
