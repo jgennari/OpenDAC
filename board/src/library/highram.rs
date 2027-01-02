@@ -1,4 +1,7 @@
-//! Reversible address-line checks for the Nano extension image's runtime arena.
+//! Reversible address-line checks for the Nano catalog and playback screens.
+
+mod screens;
+pub use screens::prove_screens;
 
 use opendac::nano_layout::{
     CAL_RETAINED_BASE as COMPANION_START, CAL_RX_BASE as CAL_EXEC_START, COMPANION_END,
