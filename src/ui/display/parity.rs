@@ -849,27 +849,29 @@ fn settings_snapshot_editors_match_resident_for_every_choice() {
 
 #[test]
 fn settings_snapshot_owns_captured_content_and_rejects_other_screens() {
-    let mut ui = Ui::default();
-    assert!(SettingsSnapshot::capture(&ui).is_none());
-    ui.page = Page::Settings;
-    ui.peq.available = true;
-    ui.peq.enabled = true;
-    ui.peq.active.name[..5].copy_from_slice(b"LOCAL");
-    ui.setting = super::super::EQUALIZER_SETTING;
-    ui.live_tool = LiveTool::Playing;
-    ui.wheel_preview = 10;
-    compare_settings_snapshot(&ui);
-    let snapshot = SettingsSnapshot::capture(&ui).unwrap();
-    let mut resident = Framebuffer::default();
-    ui.render_during_playback(&mut resident, &mut || {});
+    let (snapshot, resident) = {
+        let mut ui = Ui::default();
+        assert!(SettingsSnapshot::capture(&ui).is_none());
+        ui.page = Page::Settings;
+        ui.peq.available = true;
+        ui.peq.enabled = true;
+        ui.peq.active.name[..5].copy_from_slice(b"LOCAL");
+        ui.setting = super::super::EQUALIZER_SETTING;
+        ui.live_tool = LiveTool::Playing;
+        ui.wheel_preview = 10;
+        compare_settings_snapshot(&ui);
+        let snapshot = SettingsSnapshot::capture(&ui).unwrap();
+        let mut resident = Framebuffer::default();
+        ui.render_during_playback(&mut resident, &mut || {});
 
-    assert!(ui.open_equalizer());
-    assert!(SettingsSnapshot::capture(&ui).is_none());
-    ui.peq.active.name.fill(b'M');
-    ui.page = Page::Settings;
-    ui.asleep = true;
-    assert!(SettingsSnapshot::capture(&ui).is_none());
-    drop(ui);
+        assert!(ui.open_equalizer());
+        assert!(SettingsSnapshot::capture(&ui).is_none());
+        ui.peq.active.name.fill(b'M');
+        ui.page = Page::Settings;
+        ui.asleep = true;
+        assert!(SettingsSnapshot::capture(&ui).is_none());
+        (snapshot, resident)
+    };
 
     let mut rendered = Framebuffer::hello();
     snapshot.render(&mut rendered, &mut || {});
