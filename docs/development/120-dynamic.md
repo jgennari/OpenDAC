@@ -84,3 +84,57 @@ measured result, failure cases and outstanding decision. The existing
 [SDMMC1 proof](../../experiments/slot-overlay/README.md) uses a separate
 kernel and synthetic card. It establishes neither player integration nor
 physical readiness.
+
+## Investigation record
+
+* [Linked cost analysis](120-cost.md) attributes 2,100 B of named code and
+  constants to the generator candidate before inlining and shared uses.
+  The 6,232 B Tools category includes navigation and control. A smaller
+  resident player requires removing the implementation at link time. Two
+  modules built from the same renderer duplicate substantial code on disk.
+  Treat this pair as a way to test swapping. Compare a combined module
+  against the pair before choosing the shipping boundary.
+* [Storage qualification](120-source.md) separates Loader replay from
+  running firmware access. At 2ba9d90 the independent read-only kernel
+  compared 18 samples per simulated card and preserved every slot sector.
+  Peak measured MSP was 1,008 B. The original transfer error survives a
+  failed close. A future player must refuse further ownership after that
+  failure until controller recovery is proven.
+* [Bank ownership](120-ownership.md) identifies 16 KiB inside the music
+  reserve for a stopped-to-Tools transition. Run the destructive arena
+  proof before loading anything. Never let music, USB, warm restart,
+  recovery or arena checks reuse this range while a module is callable.
+  The larger 32–64 KiB goal remains open.
+
+These reports describe the starting revision. The integrated simulator
+tests now use ordinary card models for all three kernels. The slot format,
+Loader and hardware address assumptions remain unchanged.
+
+## First implementation checkpoint
+
+1. At 9f940bb the [SIG1 modules](../../experiments/signal-overlay/README.md)
+   link reproducibly at 0x03018000. Sustained and finite use 5,410 and
+   5,294 B respectively. Each uses 144 B of opaque state aligned to 8 B.
+   Run `./scripts/signal-overlay.sh` to replay all 14 selections including
+   2,688,000 finite frames. Both modules intentionally share one ABI so
+   this experiment can isolate storage and replacement from UI changes.
+2. At 18a31fb `./scripts/slot-overlay.sh path/to/player.bin` combines
+   both with SDMMC1. The [fixture](../../experiments/slot-overlay/README.md)
+   checks A/B/A, sample parity, missing and damaged B, transfer failures,
+   retirement and revocation. Only this simulator kernel loads SIG1.
+3. At 7755474 the standard player stops borrowing the music ring during
+   Tools. The full-window canary caught the baseline clear. It survives
+   Tools restart, active PCM and retirement in Virtual Nano with peak
+   MSP/PSP of 112/5,920 B. Run the linked test with a fresh player ELF
+   via `./scripts/build-dist.sh --verify`. The initial destructive proof
+   still runs. The change costs 208 B in low RX (6,704 B growth left),
+   frees 8 B in the extension (4,228 B left), and keeps the same 5,066
+   music frames, 8,192 B input and 864 B foreground slack.
+
+**Next decision** — instrument a stopped player build to read known
+sectors and retire under normal ownership before enabling executable reads.
+Test cancel, disconnect and failed retirement. Establish physical mapping,
+bank lifetime and timing independently. In parallel compare a link with the
+resident generator removed against the cost of adding the player loader.
+Keep SIG1 private until the production directory, integrity model, slot
+validation and recovery changes are reviewed. Do not flash these fixtures.

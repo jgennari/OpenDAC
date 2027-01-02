@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Signal Tools now leaves the music buffer available after the initial memory check. The standard player still renders signals from resident code. The [dynamic architecture tests](docs/development/120-dynamic.md) load two Signal Tools executables from simulated storage.
+
 - Rebalanced the Nano player’s executable banks to free resident space for future playback work. Virtual Nano continues to load earlier player images.
 - Firmware size reports now compare the main image, extension and both decoder copies with v1.0.1. Each region shows physical space and available growth separately.
 - Developers can [test on-demand executable modules in Virtual Nano](experiments/slot-overlay/README.md). The standard player continues to load its companion at boot.
