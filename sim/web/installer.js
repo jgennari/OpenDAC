@@ -4,7 +4,7 @@ import {prepare} from "./slots.js";
 const slotSize = 11 * 1024 * 1024;
 const backupSize = 2 * slotSize;
 const ui = Object.fromEntries([
-  "launch", "trigger", "tooltip", "help", "dialog", "title", "version", "close", "intro", "connect",
+  "launch", "trigger", "tooltip", "dialog", "title", "version", "close", "intro", "connect",
   "backup", "backup-title", "backup-help", "download", "file", "confirm-hardware",
   "confirm-risk", "apply", "boot", "boot-title", "boot-help", "restart",
   "reconnect", "reconnect-help", "operation", "progress-label", "progress", "write-help", "status", "error",
@@ -16,7 +16,6 @@ const desktopBrowser = /Chrome\//.test(navigator.userAgent)
 const supported = globalThis.isSecureContext && desktopBrowser
   && typeof navigator.usb?.requestDevice === "function"
   && typeof ui.dialog.showModal === "function";
-const driverHelp = "Your OS may require a compatible USB driver or USB permissions.";
 
 ui.tooltip.textContent = supported
   ? "Installation requires a verified website release."
@@ -37,21 +36,16 @@ let backupUrl;
 let savedBackup;
 let fileRead = 0;
 
-ui.help.textContent = supported
-  ? "Installation becomes available when this page verifies an official release. " + driverHelp
-  : "Use desktop Chrome with WebUSB over HTTPS. " + driverHelp;
-
 export function configureInstaller(version, releaseBytes) {
   if (release || !supported) return;
   if (!(releaseBytes instanceof Uint8Array) || releaseBytes.byteLength !== slotSize) {
-    ui.help.textContent = "The website release is unavailable or has an invalid slot size. Reload the release page.";
+    ui.tooltip.textContent = "The website release is unavailable or has an invalid slot size. Reload the release page.";
     return;
   }
   release = {version, bytes: releaseBytes.slice()};
-  ui.help.textContent = "Experimental hardware support for Echo Nano HW 1.0.0. " + driverHelp;
   ui.trigger.removeAttribute("tabindex");
   ui.trigger.removeAttribute("aria-describedby");
-  ui.launch.setAttribute("aria-describedby", "installer-help");
+  ui.launch.removeAttribute("aria-describedby");
   ui.launch.disabled = false;
 }
 

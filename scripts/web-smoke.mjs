@@ -1,3 +1,4 @@
+import { readCanvasOled } from './canvas-oled.mjs';
 import { smokeDevice } from './web-smoke-device.mjs';
 import assert from 'node:assert/strict';
 import { createReadStream } from 'node:fs';
@@ -139,19 +140,17 @@ async function checkWheel(page, canvas, errors) {
         await waitFor('wheel hit test', () => canvas.evaluate(c => c.hasAttribute('data-wheel-hover')), errors);
         // Ignore the status bar and wait for the menu to settle after boot.
         const menu = async () => {
-            const pixels = await readOled(page, canvas, right);
+            const pixels = await readCanvasOled(page, right);
             return (right ? pixels : pixels?.split('').reverse().join(''))?.slice(128 * 9);
         };
         await delay(500);
-        const home = await waitFor('home card', menu, errors);
+        // Compare actual canvas pixels before browser scaling. Wait for the
+        // rotated frame so a partially presented page cannot count as Home.
+        const home = await waitFor('upright home card in both orientations', async () => {
+            const frame = await menu();
+            return (right || frame === uprightHome) && frame;
+        }, errors);
         if (right) uprightHome = home;
-        else {
-            // Fractional CSS scaling can shift a glyph edge one pixel between
-            // the two screen locations. Compare ink overlap, excluding blank pixels.
-            const ink = [...uprightHome].flatMap((bit, i) => bit === '1' ? [i] : []);
-            assert.ok(ink.filter(i => home[i] === '1').length > ink.length * 0.7,
-                'R must turn the OLED with the case');
-        }
         // The firmware is still wheel-right when the case is upside down.
         await page.mouse.wheel(0, right ? 1 : -1);
         await waitFor('one small scroll to move the menu', async () => {
@@ -249,6 +248,7 @@ async function smoke(page, url, errors) {
         assert.equal(await canvas.getAttribute('data-nano-index'), null);
     }
 
+    assert.equal(await page.locator('#installer-help').count(), 0);
     const trigger = page.locator('#installer-trigger');
     const launch = trigger.locator('#installer-launch');
     assert.equal(await trigger.evaluate(element => element.tabIndex), await launch.isDisabled() ? 0 : -1,
