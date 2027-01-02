@@ -11,9 +11,10 @@ use web_sys::{
 };
 
 const CREDIT_INTERVAL_MS: i32 = 8;
-// Leave about 200 ms of scheduled reserve after messages and audio batches
-// in flight. WebAudio begins once a 150 ms prefill is available.
-const RESERVE: usize = super::QUEUE_TARGET;
+// Count in-flight batches against the same 250 ms sink cap. Allow one
+// final 4 ms guest quantum and rounding at a sample-rate transition.
+const RESERVE: usize = SAMPLE_RATE as usize * 240 / 1000;
+const _: () = assert!(RESERVE + SAMPLE_RATE as usize / 200 < crate::nano_sound::MAX_FRAMES);
 
 fn message(tag: &str, fields: impl IntoIterator<Item = JsValue>) -> Array {
     std::iter::once(JsValue::from_str(tag))

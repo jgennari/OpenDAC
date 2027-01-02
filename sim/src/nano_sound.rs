@@ -5,8 +5,11 @@ use std::collections::VecDeque;
 const RATE: u32 = opendac::SAMPLE_RATE;
 // Both backends keep scheduler jitter below the buffer limit while leaving
 // room for the last guest quantum and resampler tail.
-const MAX_FRAMES: usize = RATE as usize / 4;
+pub(crate) const MAX_FRAMES: usize = RATE as usize / 4;
+#[cfg(not(target_arch = "wasm32"))]
 const PREFILL_FRAMES: usize = RATE as usize * 150 / 1000;
+#[cfg(target_arch = "wasm32")]
+const PREFILL_FRAMES: usize = RATE as usize * 200 / 1000;
 const SUPPORTED_RATES: [u32; 4] = [44_100, 48_000, 88_200, 96_000];
 
 #[derive(Default)]
@@ -435,8 +438,10 @@ mod backend {
     };
 
     const LEAD: f64 = 0.010;
-    const BATCH_FRAMES: usize = RATE as usize * 20 / 1000;
+    const BATCH_FRAMES: usize = RATE as usize * 12 / 1000;
     const MAX_NODES: usize = 32;
+    const _: () = assert!(BATCH_FRAMES * MAX_NODES >= MAX_FRAMES);
+    const _: () = assert!(PREFILL_FRAMES <= MAX_FRAMES);
     const GESTURES: [&str; 2] = ["click", "keydown"];
 
     struct Unlock {

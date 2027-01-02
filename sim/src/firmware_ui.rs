@@ -28,7 +28,6 @@ const BOARD_CYCLES_PER_MS: u64 = 48_000;
 // the guest first admits PCM. Bound this even if Play does not start a track.
 const STARTUP_CYCLES: u64 = 2_000 * BOARD_CYCLES_PER_MS;
 const MAX_CATCH_UP: Duration = Duration::from_millis(32);
-const QUEUE_TARGET: usize = opendac::SAMPLE_RATE as usize * 225 / 1000;
 
 pub type Media = Vec<(String, Vec<u8>)>;
 
@@ -50,7 +49,7 @@ trait AudioSink {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl AudioSink for NanoSound {
-    const QUEUE_TARGET: usize = QUEUE_TARGET;
+    const QUEUE_TARGET: usize = opendac::SAMPLE_RATE as usize * 225 / 1000;
 
     fn push_at(&mut self, rate: u32, pcm: Vec<i16>) -> Result<(), String> {
         self.push_at(rate, pcm)

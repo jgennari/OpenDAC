@@ -11,8 +11,8 @@ const controlLimitMs = 250;
 // (~1.1 s) when one is already in flight, plus browser capture latency.
 const volumeOledLimitMs = 1_500;
 // Play fires on release after a 25 ms GPIO press and 10 ms debounce.
-// Allow for the 225 ms scheduled queue and one worker/audio update.
-const pauseLimitMs = 225 + 25 + 10 + 40;
+// Keep the original 300 ms ceiling, including the queue and worker dispatch.
+const pauseLimitMs = 300;
 // The guest starts at low codec volume. This still requires several 16-bit
 // PCM steps after the browser sink's 1/4 gain, well above silence.
 const audible = 0.00002;
