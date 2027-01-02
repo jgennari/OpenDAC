@@ -21,8 +21,9 @@ pub(super) const ELLIPSIS: u8 = 0x80;
 
 fn glyph(byte: u8) -> u32 {
     const FONT: [u32; 62] = pack();
-    FONT[match byte.to_ascii_uppercase() {
-        b' '..=b'Z' => usize::from(byte.to_ascii_uppercase() - b' '),
+    let byte = byte.to_ascii_uppercase();
+    FONT[match byte {
+        b' '..=b'Z' => usize::from(byte - b' '),
         b'_' => 0,
         ELLIPSIS => 59,
         0x81 => 60,
@@ -44,31 +45,65 @@ pub(super) fn measure(text: &[u8]) -> usize {
 pub(super) struct Canvas<'a>(pub &'a mut [u8; 512]);
 
 impl Canvas<'_> {
-    pub fn pixel(&mut self, x: usize, y: usize, lit: bool) {
-        let byte = &mut self.0[y * 16 + x / 8];
+    pub fn caption(&mut self, mut x: usize, y: usize, text: &[u8], width: usize) {
+        if measure(text) <= width {
+            self.ink(x, y, text, 1);
+            return;
+        }
+        if width < 5 {
+            return;
+        }
+        let mut end = text.len();
+        let mut used = 0;
+        while end > 0 {
+            let next = used + pitch(text[end - 1]);
+            if (next - 1) * 100 >= width * 37 {
+                break;
+            }
+            used = next;
+            end -= 1;
+        }
+        used += pitch(ELLIPSIS);
+        let mut start = 0;
+        while start < end && used + pitch(text[start]) <= width + 1 {
+            used += pitch(text[start]);
+            start += 1;
+        }
+        while start > 0 && text[start - 1] == b' ' {
+            start -= 1;
+        }
+        while end < text.len() && text[end] == b' ' {
+            end += 1;
+        }
+        x = self.ink(x, y, &text[..start], 1);
+        x = self.ink(x, y, &[ELLIPSIS], 1);
+        self.ink(x, y, &text[end..], 1);
+    }
+
+    pub fn pixel(&mut self, x: usize, y: usize) {
+        self.0[y * 16 + x / 8] |= 0x80 >> (x % 8);
+    }
+
+    pub fn vertical(&mut self, x: usize, top: usize, bottom: usize) {
         let mask = 0x80 >> (x % 8);
-        if lit {
-            *byte |= mask;
-        } else {
-            *byte &= !mask;
+        for y in top..=bottom {
+            self.0[y * 16 + x / 8] |= mask;
         }
     }
 
-    pub fn fill(&mut self, x: usize, y: usize, width: usize, height: usize, lit: bool) {
-        let end = x + width;
-        let mut column = x;
-        while column < end {
-            let count = (8 - column % 8).min(end - column);
-            let mask = (0xff << (8 - count)) >> (column % 8);
-            for row in y..y + height {
-                let byte = &mut self.0[row * 16 + column / 8];
-                if lit {
-                    *byte |= mask;
-                } else {
-                    *byte &= !mask;
-                }
+    pub fn marker(&mut self, x: usize, y: usize, enabled: bool) {
+        let shift = 11 - x % 8;
+        let [left, right] = (31u16 << shift).to_be_bytes();
+        for (line, bits) in [31u16, 17, if enabled { 21 } else { 17 }, 17, 31]
+            .into_iter()
+            .enumerate()
+        {
+            let [first, second] = (bits << shift).to_be_bytes();
+            let index = (y + line) * 16 + x / 8;
+            self.0[index] = (self.0[index] & !left) | first;
+            if right != 0 {
+                self.0[index + 1] = (self.0[index + 1] & !right) | second;
             }
-            column += count;
         }
     }
 
@@ -85,7 +120,6 @@ impl Canvas<'_> {
                 *byte = !*byte;
             }
         }
-        self.0[6 * 16..7 * 16].fill(0xff);
     }
 
     pub fn ink(&mut self, mut x: usize, y: usize, text: &[u8], scale: usize) -> usize {

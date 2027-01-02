@@ -2,7 +2,7 @@ extern crate std;
 
 use self::std::panic::{AssertUnwindSafe, catch_unwind};
 use super::*;
-use crate::peq::Profile;
+use crate::peq::{Kind, Profile};
 use crate::ui::Page;
 use crate::ui::peq::{Id, Preset, Row, Rows, StorageOp, StorageRequest};
 
@@ -342,6 +342,119 @@ fn eq_snapshot_service_boundaries_match_partial_frames() {
             stop_at_boundary(&mut |service| render(&mut resident, &ui, service));
             stop_at_boundary(&mut |service| snapshot.render(&mut captured, service));
             assert_eq!(captured, resident, "{screen:?} service call {boundary}");
+        }
+    }
+}
+
+#[test]
+fn eq_snapshot_long_captions_keep_both_ends() {
+    static NARROW: [u8; 128] = [b'!'; 128];
+    static MIXED: [u8; 128] = {
+        let mut bytes = [b' '; 128];
+        let pattern = b"!. MW\0";
+        let mut i = 0;
+        while i < bytes.len() {
+            bytes[i] = pattern[i % pattern.len()];
+            i += 1;
+        }
+        bytes
+    };
+    let mut ui = eq_ui();
+    for screen in [Screen::Error, Screen::Overview] {
+        ui.peq.screen = screen;
+        ui.peq.engine.signal = SignalState::Skip;
+        ui.peq.reason_ms = 500;
+        for bytes in [&NARROW, &MIXED] {
+            for len in 38..=bytes.len() {
+                ui.peq.error = &bytes[..len];
+                ui.peq.engine.reason = &bytes[..len];
+                for hint in [0, 500] {
+                    ui.peq.hint = hint;
+                    parity(&ui);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn eq_snapshot_saving_preserves_each_header() {
+    let mut ui = eq_ui();
+    ui.peq.storage = Some(StorageRequest {
+        token: 8,
+        op: StorageOp::Rename {
+            id: Id::User(1),
+            name: [b'W'; 32],
+        },
+    });
+    ui.peq.active.name = [b'M'; 32];
+    ui.peq.candidate = Some(candidate(true, true));
+    ui.peq.confirmation = Action::Apply;
+    ui.peq.slot = 9;
+    ui.peq.source = Source::Imported;
+    ui.peq.field = Field::Q;
+    ui.peq.band_only = true;
+    ui.peq.engine.required = Some(241);
+    ui.peq.curve = Some([200; 124]);
+    for screen in [
+        Screen::Overview,
+        Screen::Sources,
+        Screen::Presets,
+        Screen::Bands,
+        Screen::Graph,
+        Screen::Inspector,
+        Screen::Curve,
+        Screen::Number,
+        Screen::Preamp,
+        Screen::Compare,
+        Screen::Manage,
+        Screen::Name,
+        Screen::Details,
+        Screen::Prompt,
+    ] {
+        ui.peq.screen = screen;
+        assert_eq!(parity(&ui), 1);
+    }
+}
+
+#[test]
+fn eq_snapshot_detaches_preset_rows_and_scroll_state() {
+    let mut ui = eq_ui();
+    ui.peq.screen = Screen::Presets;
+    ui.peq.source = Source::Imported;
+    ui.peq.active = candidate(true, false).row;
+    ui.peq.rows = Rows {
+        first: 65_533,
+        count: u16::MAX,
+        rows: [Some(ui.peq.active), None, Some(candidate(false, false).row)],
+        ..Rows::default()
+    };
+    ui.peq.focus = usize::from(u16::MAX);
+    ui.peq.idle = 1_400;
+    let snapshot = EqSnapshot::capture(&ui).unwrap();
+    let mut expected = Framebuffer::default();
+    render(&mut expected, &ui, &mut || {});
+    ui.peq.rows = Rows::default();
+    ui.peq.focus = 0;
+    ui.peq.idle = 0;
+    let mut actual = Framebuffer::default();
+    render(&mut actual, &ui, &mut || {});
+    assert_ne!(actual, expected);
+    snapshot.render(&mut actual, &mut || {});
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn eq_snapshot_marker_preserves_curve_pixels_at_each_byte_offset() {
+    let mut ui = eq_ui();
+    ui.peq.screen = Screen::Curve;
+    ui.peq.curve = Some(core::array::from_fn(|i| if i % 2 == 0 { -90 } else { 90 }));
+    for center in 0..128 {
+        ui.peq.centers[0] = center;
+        for (enabled, band_only) in [(true, false), (false, true), (false, false)] {
+            ui.peq.draft.bands[0].enabled = enabled;
+            ui.peq.band_only = band_only;
+            parity(&ui);
         }
     }
 }

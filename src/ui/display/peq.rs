@@ -1,14 +1,16 @@
 mod capture;
 mod renderer;
 pub use renderer::EqSnapshot;
+use renderer::{band_number, band_type, fixed};
 
 use super::{Framebuffer, Ui, caption, decimal, ink, measure};
-use crate::peq::{Band, Kind};
+use crate::peq::Band;
 use crate::ui::peq::{
     Action, CHARS, Equalizer, FIELDS, Field, HEADROOM, MANAGE, OVERVIEW, SOURCES, Screen,
     SignalState, Source,
 };
 
+#[inline(never)]
 pub(super) fn trimmed(bytes: &[u8]) -> &[u8] {
     &bytes[..bytes
         .iter()
@@ -58,36 +60,6 @@ fn menu(frame: &mut Framebuffer, choices: &[&[u8]], focus: usize, service: &mut 
         mark(frame, 8 + (line - first) * 8, label, line == focus);
         service();
     }
-}
-
-fn fixed(n: i32, digits: u32, bytes: &mut [u8; 10]) -> &[u8] {
-    let div = if digits == 1 { 10 } else { 100 };
-    let n_abs = n.unsigned_abs();
-    let len = decimal(n_abs / div, &mut bytes[..6]).len();
-    let end = len + 1;
-    bytes.copy_within(6 - len..6, 1);
-    bytes[0] = if n < 0 { b'-' } else { b'+' };
-    bytes[end] = b'.';
-    bytes[end + 1] = b'0' + ((n_abs % div) / (div / 10)) as u8;
-    if digits == 2 {
-        bytes[end + 2] = b'0' + (n_abs % 10) as u8;
-    }
-    &bytes[..end + 1 + digits as usize]
-}
-
-fn band_type(kind: Kind) -> &'static [u8] {
-    match kind {
-        Kind::Peak => b"PEAK",
-        Kind::LowShelf => b"LOW SHELF",
-        Kind::HighShelf => b"HIGH SHELF",
-    }
-}
-
-fn band_number(slot: usize) -> [u8; 2] {
-    [
-        b'0' + ((slot + 1) / 10) as u8,
-        b'0' + ((slot + 1) % 10) as u8,
-    ]
 }
 
 fn band_label(frame: &mut Framebuffer, y: usize, slot: usize, band: Band) {
