@@ -8,6 +8,15 @@ starting assumptions. Record evidence and decisions below as they change.
 
 ## Integrated player
 
+The [physical verification record](../verification/v120-nano.md) covers
+17156f2. Low RX leaves 11,616 B before the proof page and 7,520 B above
+the reserve. That is 608 B more growth space than v1.1.0. Extension use
+rose 16 B from v1.1.0 to 44,948 B, leaving 4,204 B. CAL remains 45,128 B
+per copy. The 16 KiB execution window reuses music memory only during Tools.
+Neither module size nor the window adds to resident growth space.
+Measure larger candidates before extending the store. Keep loads out
+of continuous playback until a buffering strategy is qualified.
+
 The standard 11 MiB image adds two fixed SIG1 extents at slot-relative
 LBAs 4096 and 4128. The two boot descriptors and mirror stay in place.
 The [packer](../../xtask/src/nano.rs) copies the ELF's nonallocated
@@ -163,7 +172,7 @@ These reports describe the starting revision. The integrated simulator
 tests now use ordinary card models for all three kernels. The slot format,
 Loader and hardware address assumptions remain unchanged.
 
-## First implementation checkpoint
+## First implementation checkpoint (historical)
 
 1. At 9f940bb the [SIG1 modules](../../experiments/signal-overlay/README.md)
    link reproducibly at 0x03018000. Sustained and finite use 5,410 and
@@ -184,7 +193,7 @@ Loader and hardware address assumptions remain unchanged.
    frees 8 B in the extension (4,228 B left), and keeps the same 5,066
    music frames, 8,192 B input and 864 B foreground slack.
 
-**Next decision** — instrument a stopped player build to read known
+**Decision at that checkpoint** — instrument a stopped player build to read known
 sectors and retire under normal ownership before enabling executable reads.
 Test cancel, disconnect and failed retirement. Establish physical mapping,
 bank lifetime and timing independently. In parallel compare a link with the
