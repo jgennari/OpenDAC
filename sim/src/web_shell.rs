@@ -54,6 +54,17 @@ pub(super) fn window_attributes() -> WindowAttributes {
         .with_prevent_default(false)
 }
 
+pub(super) fn wheel_hover(window: &Window, hovered: bool) {
+    let canvas = window.canvas().expect("OpenDAC canvas");
+    if hovered != canvas.has_attribute("data-wheel-hover") {
+        if hovered {
+            let _ = canvas.set_attribute("data-wheel-hover", "");
+        } else {
+            let _ = canvas.remove_attribute("data-wheel-hover");
+        }
+    }
+}
+
 pub(super) fn canvas_size(window: &Window) -> PhysicalSize<u32> {
     let canvas = window.canvas().expect("OpenDAC canvas");
     // winit scales DOM pointer positions using devicePixelRatio. Derive the

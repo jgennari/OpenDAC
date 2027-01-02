@@ -98,11 +98,11 @@ async function panelGeometry(canvas) {
 }
 
 // Read the actual composited OLED so this also works with a WebGL renderer.
-async function readOled(page, canvas) {
+async function readOled(page, canvas, right = false) {
     const { x, y, scale } = await panelGeometry(canvas);
     const png = await page.screenshot({
         clip: {
-            x: Math.round(x + 330 * scale),
+            x: Math.round(x + (right ? 534 : 330) * scale),
             y: Math.round(y + 226 * scale),
             width: Math.round(256 * scale),
             height: Math.round(64 * scale),
@@ -126,6 +126,32 @@ async function readOled(page, canvas) {
     }, png.toString('base64'));
     const lit = pixels.replaceAll('0', '').length;
     return lit >= 16 && lit <= pixels.length - 16 ? pixels : null;
+}
+
+async function checkWheel(page, canvas, errors) {
+    await canvas.scrollIntoViewIfNeeded();
+    const { x, y, scale } = await panelGeometry(canvas);
+    const scroll = await page.evaluate(() => scrollY);
+    for (const right of [false, true]) {
+        if (right) await page.keyboard.press('r');
+        await page.mouse.move(x + (right ? 1010 : 110) * scale, y + 258 * scale);
+        await waitFor('wheel hit test', () => canvas.evaluate(c => c.hasAttribute('data-wheel-hover')), errors);
+        // Ignore the status bar and wait for the menu to settle after boot.
+        const menu = async () => (await readOled(page, canvas, right))?.slice(128 * 9);
+        await delay(500);
+        const home = await waitFor('home card', menu, errors);
+        await page.mouse.wheel(0, 1);
+        await waitFor('one small scroll to move the menu', async () => {
+            const next = await menu();
+            return next && next !== home;
+        }, errors);
+        await page.mouse.wheel(0, -120);
+        await waitFor('reverse scroll to restore home', async () => await menu() === home, errors);
+        assert.equal(await page.evaluate(() => scrollY), scroll, 'Scrolling the wheel moved the page');
+    }
+    await page.mouse.move(x + 560 * scale, y + 258 * scale);
+    await page.mouse.wheel(0, -60);
+    await waitFor('page scrolling outside the wheel', () => page.evaluate(top => scrollY < top, scroll), errors);
 }
 
 function observeErrors(page, errors) {
@@ -183,6 +209,7 @@ async function smoke(page, url, errors) {
         'The emulator link should focus the canvas for keyboard controls');
     if (release) {
         await waitFor('a nonblank firmware OLED', () => readOled(page, canvas), errors);
+        if (page.viewportSize().width >= 1000) await checkWheel(page, canvas, errors);
     }
     console.log(release
         ? `PASS: WebAssembly instantiated and ${release} booted automatically`

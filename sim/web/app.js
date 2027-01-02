@@ -14,6 +14,15 @@ canvas.addEventListener("keydown", (event) => {
 });
 canvas.addEventListener("pointerdown", () => canvas.focus({ preventScroll: true }));
 
+// Use the panel's own hit test so rotation and resizing stay in sync.
+canvas.addEventListener("wheel", (event) => {
+  if (event.ctrlKey || event.metaKey) {
+    event.stopImmediatePropagation();
+  } else if (event.deltaY && canvas.hasAttribute("data-wheel-hover")) {
+    event.preventDefault();
+  }
+}, { passive: false, capture: true });
+
 async function fetchFirmwareAsset(name) {
   const url = new URL(`./firmware/${name}`, import.meta.url);
   let response;

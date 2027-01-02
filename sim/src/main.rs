@@ -265,6 +265,8 @@ struct DesktopInput {
     cursor: (f32, f32),
     pressed: Option<Press>,
     scroll: f32,
+    #[cfg(target_arch = "wasm32")]
+    last_turn: Option<(Instant, i32)>,
     modified: bool,
     device: Option<DeviceSession>,
     firmware: Firmware,
@@ -283,6 +285,8 @@ impl DesktopInput {
             cursor: (0., 0.),
             pressed: None,
             scroll: 0.,
+            #[cfg(target_arch = "wasm32")]
+            last_turn: None,
             modified: false,
             device: None,
             firmware: Firmware::default(),
@@ -443,6 +447,7 @@ impl DesktopInput {
         #[cfg(target_arch = "wasm32")]
         {
             self.touch_id = None;
+            self.last_turn = None;
         }
         self.scroll = 0.;
     }
@@ -783,6 +788,24 @@ impl DesktopInput {
                     MouseScrollDelta::PixelDelta(p) => -p.to_logical::<f32>(scale_factor()).y / 32.,
                     MouseScrollDelta::LineDelta(_, y) => -y,
                 };
+                #[cfg(target_arch = "wasm32")]
+                let steps = if self.device.is_none() {
+                    // A trackpad gesture sends many small deltas. Respond on its
+                    // first event and pace repeats without queuing momentum.
+                    let direction = steps.signum() as i32;
+                    if steps == 0.
+                        || self.last_turn.is_some_and(|(last, sign)| {
+                            sign == direction
+                                && now.duration_since(last) < Duration::from_millis(75)
+                        })
+                    {
+                        return response;
+                    }
+                    self.last_turn = Some((now, direction));
+                    direction as f32
+                } else {
+                    steps
+                };
                 if let Some(e) = input::accumulate(&mut self.scroll, steps) {
                     self.dispatch(e);
                     response.redraw = true;
@@ -935,6 +958,10 @@ impl ApplicationHandler<AppEvent> for App {
             d.window.set_cursor(d.input.cursor_icon());
         } else if let Some(cursor) = response.cursor {
             d.window.set_cursor(cursor);
+        }
+        #[cfg(target_arch = "wasm32")]
+        if response.cursor.is_some() || device_changed || response.open_device {
+            web_shell::wheel_hover(&d.window, d.input.hovered() == Some(Control::Wheel));
         }
         if response.draw {
             d.draw();
