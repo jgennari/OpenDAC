@@ -138,7 +138,7 @@ cargo run --locked -p opendac-sim -- --firmware player.bin --sd "$HOME/Music"
 
 ### Firmware
 
-The [v1.3.0 plan](docs/development/130-playback.md) tracks executable screens during music playback and the evidence needed to enable them.
+The [v1.3.0 development build](docs/development/130-playback.md#preloaded-data-and-executable-replacement-ea5b511) swaps Settings and EQ renderers during playback in Virtual Nano. Start music, return Home and open Settings, then enter Equalizer and go back. The guide includes linked playback tests, storage limits and the remaining physical qualification gates. Keep this candidate off hardware until those gates are addressed.
 
 See the [Nano overlay bench results and browser limitation](docs/verification/v120-nano.md). The [v1.2.0 dynamic architecture guide](docs/development/120-dynamic.md) covers the two demand-loaded Signal Tools modules, their lifecycle, build and verification. Use Rust 1.96.0 with llvm-tools-preview, the Thumb target and Node 24 for the standard player. Build with `./scripts/with-mp3-toolchain.sh ./scripts/player.sh build` before linting split-player.
 

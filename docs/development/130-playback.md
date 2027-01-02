@@ -220,3 +220,51 @@ The v1.2 [main browser check](https://github.com/jgennari/OpenDAC/actions/runs/5
 recorded 23 FLAC queue gaps and 23 output underruns. The browser
 test now checks continuity first and reports crossing counts. All
 timing and pitch limits are unchanged. Repeat on an unloaded host.
+
+## Preloaded data and executable replacement (ea5b511)
+
+The earlier timing results motivated staging data while stopped. After
+the handoff proof the screen session (8) acquires SDMMC1 before playback,
+checks the primary mapping, stages both images and retires the controller.
+No executable entry is published at startup. The normal path does not
+touch SDMMC1 to change screens. Settings and EQ share a single entry
+at 0x03040021. Only one renderer can execute at a time.
+
+| SYSRAM0 range | Use |
+| --- | --- |
+| 03040000–03044000 | Execution prefix, no retained state |
+| 03044000–03046000 | Settings staging bytes |
+| 03046000–03048000 | EQ staging bytes |
+
+Each module must fit 8 KiB including the header. Slot extents retain
+their 32 KiB spacing. The staged data has no callable addresses.
+Each activation checks the destination CRC with audio service every
+256 bytes. A failed activation revokes the old ID. A different intact
+screen can still load. The resident error screen gives a way back.
+When staging is unavailable the SD transaction can still read directly
+under the earlier admission checks. Never reopen an active internal
+controller. Revisit placement before increasing either bound.
+
+On the pinned build, ELF SHA-256
+`9bcc257341363c5f5c9f04d3f9fabb439988c7fbbd36c18dd9f30f5569ef693a`,
+low RX had 6,084 B above reserve, extension 2,516 B free, CAL 4,056 B
+per copy and foreground 832 B free. Both resident renderer bodies were
+removed. The caller, snapshots, storage support and verification still
+cost more than the displaced code. No additional free RAM is claimed.
+
+```sh
+export NANO_RX="$(./scripts/player.sh path)"
+cargo test --offline --locked -p opendac-sim --lib -- --ignored --nocapture \
+  linked_internal_playback_screen_replacement linked_music_preserves_sysram0_candidate \
+  linked_music_usb_file_usb_dac_music_handoff linked_tools_overlay \
+  linked_paired_image_formats_and_corruption
+```
+
+All five passed. With no removable card, the internal 48 kHz WAV
+test saw zero SD reads, fresh matching sample pairs and DMA refills,
+and 112 B MSP and 7,192 B PSP peaks. Settings, EQ and Settings again
+took 691,768, 412,083 and 739,600 simulated ticks. Injecting an undefined
+instruction into staged EQ produced error 2 with ready and identity
+cleared. Back restored Settings and playback continued. This is
+simulator evidence only. The 96 kHz canary test checks staged bytes
+and untouched neighbors during ordinary playback without swaps.
