@@ -820,3 +820,57 @@ fn linked_core_b_serves_requests_and_publishes_pcm() {
     assert_eq!(frames.len(), declared_frames);
     assert!(frames.iter().flatten().any(|&sample| sample != 0));
 }
+
+// Simulator-only placement experiment. This does not claim ownership of the
+// gap or enable player fetches. The guest writes every instruction, calls
+// from resident RX and replaces the code only after returning.
+#[test]
+fn core_a_replaces_full_playback_window() {
+    use opendac::nano_layout::{COMPANION_END, FOREGROUND_START, KIB};
+    const BASE: u32 = 0x0304_0000;
+    const SIZE: u32 = 32 * KIB;
+    const END: u32 = BASE + SIZE;
+    const _: () = assert!(COMPANION_END < BASE && END < FOREGROUND_START);
+    let mut code = Asm::default();
+    for (pass, increment) in [1u32, 3, 1].into_iter().enumerate() {
+        // Two ADDS r0, #imm per word except the final BX LR.
+        let add = 0x3000 | increment;
+        code.mov32(1, BASE)
+            .mov32(2, add | (add << 16))
+            .mov32(3, SIZE / 4 - 1);
+        let fill = code.0.len();
+        code.str(2, 1, 0)
+            .adds(1, 4)
+            .subs(3, 1)
+            .b_cond(1, fill)
+            .mov32(2, add | 0x4770_0000)
+            .str(2, 1, 0)
+            .h(0xf3bf)
+            .h(0x8f4f) // DSB
+            .h(0xf3bf)
+            .h(0x8f6f) // ISB
+            .movs(0, 0)
+            .mov32(1, BASE | 1)
+            .h(0x4788) // BLX r1
+            .mov32(1, 0x0300_4000)
+            .str(0, 1, pass as u8 * 4);
+    }
+    let done = CODE_BASE + 2 * code.0.len() as u32;
+    code.h(0xe7fe);
+    let mut nano = Nano::load(&firmware(&code.0)).unwrap();
+    let guards = || {
+        (COMPANION_END..BASE)
+            .chain(END..FOREGROUND_START)
+            .step_by(4)
+    };
+    for address in guards() {
+        poke_board(&mut nano, address, !address);
+    }
+    nano.run(160_000).unwrap();
+    assert_eq!(nano.cpu.pc(), done);
+    let results = [0, 4, 8].map(|offset| peek_board(&mut nano, 0x0300_4000 + offset));
+    assert_eq!(results, [16383, 49149, 16383]);
+    for address in guards() {
+        assert_eq!(peek_board(&mut nano, address), !address, "{address:#x}");
+    }
+}
