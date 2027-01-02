@@ -23,6 +23,7 @@ SECTIONS {
     *(.data .data.* .bss .bss.* COMMON .got .got.* .sdata* .sbss* .tdata* .tbss*)
   } > WINDOW :NONE
   /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) }
+  ASSERT(SIZEOF(.play) <= 10240, "renderer exceeds the 10 KiB staging area")
   ASSERT(play_render == ORIGIN(WINDOW) + 33, "incorrect Thumb entry")
   ASSERT(SIZEOF(.writable) == 0, "renderer requires writable storage")
 }

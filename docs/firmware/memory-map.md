@@ -45,6 +45,10 @@ Bank sizes follow [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNan
 | `0x0304e000` | 8 | Core A foreground state after handoff |
 
 The relocated Loader uses part of the gap and foreground regions during boot.
+The [v1.3 playback candidate](../development/130-playback.md#current-placement-and-recovery)
+probes 32 KiB within that gap after handoff. Keep those bytes out of the
+general allocation budget. Their only proposed owner is the screen loader.
+
 Core A keeps the CAL source at its load address.
 
 Count shared space once. After the boot test clears scratch, card and media state occupy its base. The last 4 KiB accommodates listing data and a 32-byte diagnostic marker. The IRQ player puts DMA buffers in the combined 69 KiB playback arena. USB File and USB DAC share a 32 KiB overlay at its start after retirement. Core B shares its own 37 KiB decoder workspace between FLAC and MP3. See the [buffer lifetimes and handoff tests](../development/057-lifetimes.md).

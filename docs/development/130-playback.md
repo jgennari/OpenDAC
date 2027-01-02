@@ -268,3 +268,41 @@ instruction into staged EQ produced error 2 with ready and identity
 cleared. Back restored Settings and playback continued. This is
 simulator evidence only. The 96 kHz canary test checks staged bytes
 and untouched neighbors during ordinary playback without swaps.
+
+## Current placement and recovery
+
+The final EQ formatting work belongs to the module. Resident capture
+copies bounded scalar fields and packs graph coordinates. The larger
+EQ module and future edits need room beyond the initial 8 KiB limit.
+Use these current half-open ranges in place of the first preload split.
+
+| SYSRAM0 | KiB | Lifetime |
+| --- | ---: | --- |
+| 03040000–03043000 | 12 | One active executable, after validation |
+| 03043000–03045800 | 10 | Settings source, never called |
+| 03045800–03048000 | 10 | EQ source, never called |
+
+Each linked image, including its 32-byte descriptor, must fit 10 KiB.
+The extra 2 KiB in the execution prefix is alignment slack. Both
+[the linker](../../board/playback-overlay/module.ld) and [the shared
+validator](../../src/playback_store.rs) enforce the per-module limit.
+Changing spacing requires coordinated changes to both consumers, the
+staging code and the canary checks. The 32 KiB on-disk extents are
+unchanged. Do not count the staging copies as additional code capacity.
+
+The [data probe](../../board/src/library/highram/screens.rs) checks
+quiescence and clock/reset state, exercises address lines in every page
+and observes neighboring words and potential aliases. The resident
+caller rechecks the companion before permitting any screen load. A
+failed restoration enters Loader. Other probe failures leave screen
+loading disabled with error 4. Failed native retirement also invalidates
+the window. The probe tests memory behavior. Physical instruction
+execution and rollback require independent evidence.
+
+The first rebalanced link left 8,124 B above the main reserve, 5,096 B
+free in the extension, 4,056 B in each decoder copy and 832 B foreground.
+The changes from v1.2 are +604 B, +892 B, +32 B per copy and −32 B,
+respectively. The proof page and 5,066 music frames remain intact.
+This is a development measurement. The 32 KiB main growth target is
+still short by 24,644 B. New modules must budget their own staging,
+resident code and timing instead of assuming the entire gap is free.

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Settings and Equalizer now share an executable window during playback. Both screens come from the complete 11 MiB player image. No separate files or settings migration are needed. If a screen fails validation, press Back to leave it. See the [development and qualification record](docs/development/130-playback.md).
 - Signal Tools now loads its [signal generators](docs/development/120-dynamic.md) from the installed player image when playback starts. Install the complete 11 MiB player. No separate module files are needed. Music retains its full PCM buffer.
 - Rebalanced the Nano player’s executable banks to free resident space for future playback work. Virtual Nano continues to load earlier player images.
 - Firmware size reports now compare the main image, extension and both decoder copies with v1.0.1. Each region shows physical space and available growth separately.

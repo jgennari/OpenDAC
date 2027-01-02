@@ -6,9 +6,10 @@ pub const OFFSET: usize = signal_store::OFFSET + signal_store::BYTES;
 pub const EXTENT: usize = 32 * 1024;
 pub const BYTES: usize = 2 * EXTENT;
 // Slot extents are spaced 32 KiB apart. ABI 1 requires both images to
-// fit the data cache while leaving a separate 16 KiB execution prefix.
-pub const CACHE: usize = EXTENT / 4;
+// fit the data cache while leaving a separate 12 KiB execution prefix.
+pub const CACHE: usize = 10 * 1024;
 pub const RUN: usize = EXTENT - CACHE * 2;
+const _: () = assert!(RUN >= CACHE && CACHE.is_multiple_of(512));
 pub const BASE: u32 = 0x0304_0000;
 pub const MAGIC: &[u8; 8] = b"ODPLY130";
 pub const HEADER: usize = 32;

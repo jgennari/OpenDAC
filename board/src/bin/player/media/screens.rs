@@ -225,11 +225,11 @@ impl Slot {
                 frame,
             );
         }
-        if let Some(input) = EqSnapshot::capture(ui) {
-            if self.call(Screen::Eq, core::ptr::from_ref(&input).cast(), ui, frame) {
-                ui.render_hold_preview_serviced(frame, &mut || self.screen_service(ui));
-                return true;
-            }
+        if let Some(input) = EqSnapshot::capture(ui)
+            && self.call(Screen::Eq, core::ptr::from_ref(&input).cast(), ui, frame)
+        {
+            ui.render_hold_preview_serviced(frame, &mut || self.screen_service(ui));
+            return true;
         }
         false
     }

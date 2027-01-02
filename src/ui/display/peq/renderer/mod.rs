@@ -543,8 +543,9 @@ impl EqSnapshot {
                     usize::from(*count) + 1
                 };
                 let start = first_row(focus, total);
-                for index in start..(start + 3).min(total) {
-                    let y = 9 + (index - start) * 8;
+                for line in 0..(total - start).min(3) {
+                    let index = start + line;
+                    let y = 9 + line * 8;
                     let idle = (focus == index).then_some(self.idle);
                     if self.source == Source::BuiltIn {
                         self.preset_label(

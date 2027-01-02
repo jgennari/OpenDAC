@@ -23,6 +23,9 @@ SECTIONS {
         KEEP(*(.text.companion_entry))
         /* Screen dispatch and loader run only after companion validation. */
         *(.text._ZN6player5media7screens*)
+        /* Resident browsing and frame retention, after validated handoff. */
+        *(.text._ZN6player5media12render_music*
+          .text._ZN6player5media4Slot9retaining*)
         *(.text._ZN7opendac2ui7display* .text._ZN7opendac2ui3peq*)
         *(.text._ZN13opendac_board7library6player5mount*)
         /* Foreground preference restore and save run after extension validation. */
