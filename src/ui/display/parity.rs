@@ -670,6 +670,7 @@ fn battery_transitions_keep_playback_and_settings_navigation_live() {
     assert_eq!(ui.page, Page::EditSetting);
     assert!(ui.music_playback_open());
     assert!(!ui.set_battery(FULL));
+    compare_settings_snapshot(&ui);
     ui.input(Back);
     ui.input(Back);
     ui.input(Back);
@@ -742,4 +743,135 @@ fn fixed_volume_label_excludes_unused_marquee_buffer() {
     let mut buffer = [0; 24];
     assert_eq!(percent_label(0, &mut buffer), b"0%");
     assert_eq!(percent_label(100, &mut buffer), b"100%");
+}
+
+fn compare_settings_snapshot(ui: &Ui) {
+    let snapshot = SettingsSnapshot::capture(ui).expect("visible Settings page");
+    let mut resident = Framebuffer::hello();
+    let mut rendered = Framebuffer::hello();
+    let mut resident_calls = 0;
+    let mut snapshot_calls = 0;
+    ui.render_during_playback(&mut resident, &mut || resident_calls += 1);
+    snapshot.render(&mut rendered, &mut || snapshot_calls += 1);
+    assert_eq!(
+        rendered,
+        resident,
+        "{:?}, setting {}, edit {}, step {}, hold {}",
+        ui.page,
+        ui.setting,
+        ui.setting_edit,
+        ui.nav_scroll_step(),
+        ui.hold_preview_step()
+    );
+    assert_eq!(snapshot_calls, resident_calls, "{:?}", ui.page);
+}
+
+#[test]
+fn settings_snapshot_cards_match_resident_through_marquee() {
+    for (nano, library, eq) in [
+        (false, false, false),
+        (true, false, false),
+        (true, false, true),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        let mut ui = if nano { Ui::nano() } else { Ui::default() };
+        if library {
+            ui.enable_music();
+        }
+        ui.peq.available = eq;
+        ui.page = Page::Settings;
+        for setting in 0..ui.settings_len() {
+            ui.setting = setting;
+            ui.peq.active.name = *b"MMM WIDE EQ PRESET 1234567890123";
+            for active in [false, true] {
+                ui.peq.enabled = active;
+                ui.rebuild_accepted = active;
+                for step in 0..=120 {
+                    ui.nav_scroll_ms = 718 + step * 32;
+                    compare_settings_snapshot(&ui);
+                }
+            }
+        }
+    }
+
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    ui.page = Page::Settings;
+    ui.setting = ui.display_setting();
+    ui.input(Select);
+    for right in [false, true] {
+        ui.wheel_right = right;
+        for battery in [
+            None,
+            Some(Battery::default()),
+            Some(LOW),
+            Some(THREE_BARS),
+            Some(USB_POWER),
+        ] {
+            ui.battery = battery;
+            for step in [0, 1, 6, 10] {
+                ui.wheel_preview = step;
+                compare_settings_snapshot(&ui);
+            }
+        }
+    }
+}
+
+#[test]
+fn settings_snapshot_editors_match_resident_for_every_choice() {
+    let mut ui = Ui::nano();
+    ui.enable_music();
+    for (setting, (_, values)) in SETTINGS.iter().enumerate() {
+        if setting == ui.display_setting() {
+            ui.page = Page::EditWheelPosition;
+        } else {
+            ui.page = Page::EditSetting;
+        }
+        ui.setting = setting;
+        let count = match setting {
+            super::super::FIXED_VOLUME => 101,
+            super::super::DISPLAY_SETTING => 2,
+            _ => values.len(),
+        };
+        for cursor in 0..count {
+            ui.setting_edit = cursor;
+            for battery in [None, Some(CHARGING), Some(THREE_BARS)] {
+                ui.battery = battery;
+                for step in [0, 7] {
+                    ui.wheel_preview = step;
+                    compare_settings_snapshot(&ui);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn settings_snapshot_owns_captured_content_and_rejects_other_screens() {
+    let mut ui = Ui::default();
+    assert!(SettingsSnapshot::capture(&ui).is_none());
+    ui.page = Page::Settings;
+    ui.peq.available = true;
+    ui.peq.enabled = true;
+    ui.peq.active.name[..5].copy_from_slice(b"LOCAL");
+    ui.setting = super::super::EQUALIZER_SETTING;
+    ui.live_tool = LiveTool::Playing;
+    ui.wheel_preview = 10;
+    compare_settings_snapshot(&ui);
+    let snapshot = SettingsSnapshot::capture(&ui).unwrap();
+    let mut resident = Framebuffer::default();
+    ui.render_during_playback(&mut resident, &mut || {});
+
+    assert!(ui.open_equalizer());
+    assert!(SettingsSnapshot::capture(&ui).is_none());
+    ui.peq.active.name.fill(b'M');
+    ui.page = Page::Settings;
+    ui.asleep = true;
+    assert!(SettingsSnapshot::capture(&ui).is_none());
+    drop(ui);
+
+    let mut rendered = Framebuffer::hello();
+    snapshot.render(&mut rendered, &mut || {});
+    assert_eq!(rendered, resident);
 }

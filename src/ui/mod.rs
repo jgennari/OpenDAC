@@ -11,8 +11,8 @@ use crate::signal::BENCH_DURATION_MS;
 use crate::signal::Signal;
 
 pub use display::{
-    Framebuffer, MusicList, MusicRow, ReadFeedback, music_characters, readable_music_label,
-    same_music_label,
+    Framebuffer, MusicList, MusicRow, ReadFeedback, SettingsSnapshot, music_characters,
+    readable_music_label, same_music_label,
 };
 
 const MIN_HZ: u32 = 20;

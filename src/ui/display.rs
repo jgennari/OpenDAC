@@ -9,6 +9,8 @@ pub(super) use battery::badge_changed as battery_badge_changed;
 mod font;
 mod reading;
 pub use reading::ReadFeedback;
+mod settings_overlay;
+pub use settings_overlay::SettingsSnapshot;
 mod study;
 mod wheel_hold;
 use study::*;
@@ -579,60 +581,99 @@ fn home_labels(ui: &Ui) -> (&'static [u8], &[u8], Icon) {
     }
 }
 
-fn settings_labels<'a>(ui: &'a Ui, buffer: &'a mut [u8]) -> (&'static [u8], &'a [u8], Icon) {
-    if ui.page == Page::DisplaySettings || ui.page == Page::EditWheelPosition {
-        return (
-            b"WHEEL POSITION",
-            if ui.page == Page::EditWheelPosition {
-                if ui.setting_edit == 0 {
-                    b"LEFT"
-                } else {
-                    b"RIGHT"
-                }
-            } else if ui.wheel_right {
-                b"RIGHT"
-            } else {
-                b"LEFT"
-            },
-            Icon::Sliders,
-        );
+impl SettingsSnapshot {
+    /// Capture an awake Settings card or editor. Equalizer and the other
+    /// screens have separate renderers. All input is copied before return.
+    pub fn capture(ui: &Ui) -> Option<Self> {
+        use settings_overlay::*;
+
+        if ui.asleep {
+            return None;
+        }
+        let page = match ui.page {
+            Page::Settings => SETTINGS_CARD,
+            Page::DisplaySettings => DISPLAY_CARD,
+            Page::EditWheelPosition => WHEEL_EDITOR,
+            Page::EditSetting if ui.setting < 2 => TIMER_EDITOR,
+            Page::EditSetting => VALUE_EDITOR,
+            _ => return None,
+        };
+        let (item, value, name) = settings_label_state(ui);
+        let mut eq_name = [0; 32];
+        eq_name[..name.len()].copy_from_slice(name);
+        let badge = match ui.battery {
+            None => 0,
+            Some(battery) if battery.supply != crate::battery::Supply::Battery => 1,
+            Some(battery) => battery.level.map_or(2, |bars| bars + 3),
+        };
+        let hold_step = ui.hold_preview_step();
+        let hold_action = if matches!(page, TIMER_EDITOR | VALUE_EDITOR | WHEEL_EDITOR) {
+            HOLD_CANCEL
+        } else if ui.hold_stops_activity() {
+            HOLD_STOP
+        } else {
+            HOLD_BACK
+        };
+        let (selected, count) = if page == DISPLAY_CARD {
+            (0, 1)
+        } else {
+            (ui.setting as u8, ui.settings_len() as u8)
+        };
+        Some(Self {
+            marquee_step: ui.nav_scroll_step(),
+            eq_name,
+            eq_name_len: name.len() as u8,
+            page,
+            item,
+            selected,
+            count,
+            value,
+            committed: ui.setting_value() as u8,
+            badge,
+            nano: u8::from(ui.nano),
+            hold_step,
+            hold_action,
+            reserved: 0,
+        })
+    }
+}
+
+fn settings_label_state(ui: &Ui) -> (u8, u8, &[u8]) {
+    use settings_overlay::*;
+
+    if matches!(ui.page, Page::DisplaySettings | Page::EditWheelPosition) {
+        let right = if ui.page == Page::EditWheelPosition {
+            ui.setting_edit != 0
+        } else {
+            ui.wheel_right
+        };
+        return (WHEEL, u8::from(right), b"");
     }
     if ui.setting == ui.display_setting() {
-        return (b"DISPLAY", b"WHEEL POSITION", Icon::Sliders);
+        return (DISPLAY, 0, b"");
     }
     if ui.peq.available && ui.setting == super::EQUALIZER_SETTING {
-        let subtitle = if ui.peq.enabled {
+        let name = if ui.peq.enabled {
             peq::trimmed(&ui.peq.active.name)
         } else {
-            b"EQ OFF"
+            b""
         };
-        return (b"EQUALIZER", subtitle, Icon::Sliders);
+        return (EQUALIZER, u8::from(ui.peq.enabled), name);
     }
     if ui.setting == ui.rebuild_library_setting() {
-        let subtitle: &[u8] = if ui.rebuild_accepted {
-            b"REQUEST ACCEPTED"
-        } else {
-            b"SCAN SD CARD"
-        };
-        return (b"REBUILD LIBRARY", subtitle, Icon::Note);
+        return (REBUILD, u8::from(ui.rebuild_accepted), b"");
     }
-    let (title, values) = SETTINGS[ui.setting];
-    let icon = match ui.setting {
-        0 | 1 => Icon::Sliders,
-        2 => Icon::Note,
-        _ => Icon::Volume,
-    };
     let index = if ui.page == Page::EditSetting {
         ui.setting_edit
     } else {
         ui.setting_value()
     };
-    let value = if ui.setting == super::FIXED_VOLUME {
-        percent_label(index as u8, buffer)
-    } else {
-        values[index]
-    };
-    (title, value, icon)
+    (ui.setting as u8, index as u8, b"")
+}
+
+fn settings_labels<'a>(ui: &'a Ui, buffer: &'a mut [u8]) -> (&'static [u8], &'a [u8], Icon) {
+    let (item, value, name) = settings_label_state(ui);
+    settings_overlay::labels(item, value, name, buffer)
 }
 
 fn invert_list_row(frame: &mut Framebuffer, y: usize, service: &mut dyn FnMut()) {
@@ -660,25 +701,7 @@ fn timer_choices(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
         None,
         service,
     );
-    // Keep the cursor centered except at either end of the list.
-    let first = cursor.saturating_sub(1).min(values.len() - 3);
-    let mut y = 7;
-    for (index, value) in values.iter().enumerate().skip(first).take(3) {
-        let focused = index == cursor;
-        let top = y + usize::from(focused);
-        let mark = if index == ui.setting_value() {
-            [127, 65, 67, 85, 73, 65, 127]
-        } else {
-            [127, 65, 65, 65, 65, 65, 127]
-        };
-        frame.icon(2, top, 7, &mark);
-        ink(frame, LIST_X, top, value, false, 1);
-        service();
-        if focused {
-            invert_list_row(frame, y, service);
-        }
-        y += if focused { 10 } else { 8 };
-    }
+    settings_overlay::timer_rows(frame, values, cursor, ui.setting_value(), service);
 }
 
 fn settings(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
@@ -1096,6 +1119,31 @@ pub(super) fn music(frame: &mut Framebuffer, ui: &Ui, name: &str) {
     );
 }
 
+fn draw_hold_preview(
+    frame: &mut Framebuffer,
+    step: u8,
+    label: &[u8],
+    header_right: impl FnOnce(&mut Framebuffer) -> usize,
+    service: &mut dyn FnMut(),
+) {
+    frame.bytes[..7 * STRIDE].fill(0);
+    let after = ink(frame, 2, 0, label, true, 1);
+    let start = 47.max(after + 2);
+    let pitch = (header_right(frame) + 2 - start) / 10;
+    for i in 0..10 {
+        service();
+        let filled = i < usize::from(step);
+        frame.fill(
+            start + i * pitch,
+            if filled { 0 } else { 2 },
+            pitch - 2,
+            if filled { 5 } else { 1 },
+            true,
+        );
+    }
+    service();
+}
+
 impl Ui {
     /// Visible hold step, or zero when the current frame has no preview.
     pub fn hold_preview_step(&self) -> u8 {
@@ -1126,9 +1174,7 @@ impl Ui {
             b"NOW PLAYING"
         } else if matches!(self.page, Page::EditSetting | Page::EditWheelPosition) {
             b"CANCEL"
-        } else if (!self.nano && self.music_now_playing())
-            || self.live_tool != super::LiveTool::Idle
-        {
+        } else if self.hold_stops_activity() {
             b"STOP"
         } else if self.page == Page::UsbStatus {
             b"EXIT"
@@ -1143,22 +1189,17 @@ impl Ui {
         } else {
             b"BACK"
         };
-        frame.bytes[..7 * STRIDE].fill(0);
-        let after = ink(frame, 2, 0, label, true, 1);
-        let start = 47.max(after + 2);
-        let pitch = (self.header_right(frame) + 2 - start) / 10;
-        for i in 0..10 {
-            service();
-            let filled = i < usize::from(step);
-            frame.fill(
-                start + i * pitch,
-                if filled { 0 } else { 2 },
-                pitch - 2,
-                if filled { 5 } else { 1 },
-                true,
-            );
-        }
-        service();
+        draw_hold_preview(
+            frame,
+            step,
+            label,
+            |frame| self.header_right(frame),
+            service,
+        );
+    }
+
+    fn hold_stops_activity(&self) -> bool {
+        (!self.nano && self.music_now_playing()) || self.live_tool != LiveTool::Idle
     }
 
     /// Render the active list or track, yielding between small groups of glyphs.
