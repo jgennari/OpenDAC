@@ -8,6 +8,7 @@ pub mod nano_layout;
 pub mod peq;
 pub mod player_image;
 pub mod signal;
+pub mod signal_store;
 pub mod ui;
 
 pub use ui::{UsbMode, UsbStatus};
