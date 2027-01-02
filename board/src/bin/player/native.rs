@@ -1,9 +1,10 @@
 //! Native PCM playback session. Core A owns storage service, DMA and the codec.
 
+use super::dynamic::Live;
 use super::native_output::{EMERGENCY_MUTE_FAILED, Output};
 use opendac_board::registers::GRF_INTER_CON;
 
-use opendac::signal::{Live, Signal};
+use opendac::signal::Signal;
 use opendac_board::wav::{PcmRange, PcmSource};
 use opendac_board::{
     clocks::playback::{self, Boundary, Rate},
@@ -72,13 +73,15 @@ const INPUT_OFFSET: usize = core::mem::offset_of!(Arena, input);
 const LIVE_OFFSET: usize = INPUT_OFFSET.next_multiple_of(LIVE_ALIGN);
 const ARENA_BASE: usize = opendac::nano_layout::CODEC_BASE as usize;
 
-// Keep this range free of native Tools accesses after the shared arena proof.
-// Music and USB retain their existing arena ownership.
+// Tools gives the SIG1 loader this window after the shared arena proof.
+// The Tools renderer uses only Scratch and the separate Live state slot.
 const TOOLS_WINDOW_START: usize = 0x0301_8000;
 const TOOLS_WINDOW_END: usize = 0x0301_c000;
 
 const _: () = assert!(
-    ARENA_BASE.is_multiple_of(LIVE_ALIGN)
+    LIVE_ALIGN == 8
+        && size_of::<Live>() == 152
+        && ARENA_BASE.is_multiple_of(LIVE_ALIGN)
         && LIVE_OFFSET + size_of::<Live>() <= INPUT_OFFSET + source::BYTES
         && ARENA_BASE + size_of::<Scratch>() <= TOOLS_WINDOW_START
         && TOOLS_WINDOW_START == ARENA_BASE + opendac::nano_layout::USB_BYTES as usize
@@ -222,7 +225,7 @@ pub struct Player {
     source: Option<source::Source>,
 
     wav: bool,
-    tool: Option<(&'static mut Live, Signal)>,
+    tool: Option<Signal>,
 
     rate_hz: u32,
     frames: u32,
@@ -406,6 +409,7 @@ impl Player {
     ///
     /// The caller reserves scratch, Core B memory, DMAC1, SD, codec, I²S1,
     /// and the APLL transition boundary until busy() becomes false.
+    /// Tools requires the arena proof and exclusive SDMMC1 access at entry.
     /// The only admitted handoff is the observed USB Loader clock profile.
     #[expect(unsafe_code)]
     pub unsafe fn start(
@@ -428,6 +432,7 @@ impl Player {
         #[expect(unsafe_code)]
         let result = unsafe { self.arm(scratch, plan, mode) };
         if let Err(code) = result {
+            self.retire_tool();
             self.fault(code);
             if self.phase != QUARANTINE {
                 self.phase = if self.clocks.is_some() {
@@ -450,7 +455,6 @@ impl Player {
     ) -> Result<(), u8> {
         let digital_only = self.digital_only;
 
-        let mut tool = None;
         let (format, dma_rate) = match plan {
             TrackPlan::Compressed(plan, frames) => {
                 use opendac_board::codec::native::Format;
@@ -474,7 +478,6 @@ impl Player {
                 )
             }
             TrackPlan::Tool(signal) => {
-                tool = Some(Live::new(signal).ok_or(2u8)?);
                 self.rate_hz = opendac::SAMPLE_RATE;
                 self.track_frames = signal.live_frames().unwrap_or(0);
                 (
@@ -505,6 +508,11 @@ impl Player {
             return Err(4);
         }
 
+        if let TrackPlan::Tool(signal) = plan {
+            // SAFETY: start reserves the proved arena and SDMMC1, and the
+            // handoff and idle audio checks passed above.
+            unsafe { self.init_tool(signal)? };
+        }
         let music = !matches!(plan, TrackPlan::Tool(_));
 
         // SAFETY: this player exclusively owns the clock tree during startup.
@@ -561,7 +569,7 @@ impl Player {
         self.launch(plan)?;
         // SAFETY: the caller excludes the USB arena overlay. Music initializes
         // the full arena before borrowing its fields. Tools clears only the shared
-        // scratch; install_source initializes Live separately.
+        // scratch, preserving the loaded SIG1 window and initialized state.
         #[expect(unsafe_code)]
         unsafe {
             if music {
@@ -609,11 +617,12 @@ impl Player {
             9u8
         })?;
         self.render = Renderer::Active(render);
-        self.install_source(plan, tool);
+        self.install_source(plan);
         self.output = Some(Output::new(format, digital_only));
         if let Err(error) = self.output.as_mut().unwrap().prepare() {
             self.fault(error);
             self.stopping = true;
+            self.retire_tool();
         }
         self.phase = OPENING;
         Ok(())
@@ -653,7 +662,47 @@ impl Player {
         Ok(())
     }
 
-    fn install_source(&mut self, plan: TrackPlan, tool: Option<Live>) {
+    fn live_slot() -> *mut Live {
+        timing::arena()
+            .cast::<u8>()
+            .wrapping_add(LIVE_OFFSET)
+            .cast()
+    }
+
+    // SAFETY: the caller reserves the proved arena and idle SDMMC1.
+    #[inline(never)]
+    #[expect(unsafe_code)]
+    unsafe fn init_tool(&mut self, signal: Signal) -> Result<(), u8> {
+        // SAFETY: arm verified the scratch and idle hardware. LiveTools owns
+        // the proved arena and SDMMC1 until the loader closes its reader.
+        match unsafe { Live::init(signal, Self::live_slot()) } {
+            Ok(()) => {
+                self.tool = Some(signal);
+                Ok(())
+            }
+            Err(code) => {
+                // Unverified reader retirement keeps the LiveTools session
+                // reserved and prevents a clock transition on this path.
+                if Live::quarantined() {
+                    self.quarantine(code);
+                }
+                Err(code)
+            }
+        }
+    }
+
+    fn retire_tool(&mut self) {
+        if self.tool.take().is_some() {
+            // SAFETY: rendering is synchronous and all Live borrows end before
+            // retirement. DMA uses scratch only. The arena remains reserved.
+            #[expect(unsafe_code)]
+            unsafe {
+                Live::clear();
+            }
+        }
+    }
+
+    fn install_source(&mut self, plan: TrackPlan) {
         let arena = timing::arena();
         self.wav = matches!(plan, TrackPlan::Wav(_));
         match plan {
@@ -671,17 +720,7 @@ impl Player {
                 let end = range.offset as u32 + range.frames * 4;
                 self.source = Some(source::Source::new(input, end));
             }
-            TrackPlan::Tool(signal) => {
-                // SAFETY: LIVE_OFFSET locates the aligned Live slot in the arena.
-                // Initialize and borrow only that slot during Tools.
-                #[expect(unsafe_code)]
-                let live = unsafe {
-                    let ptr = arena.cast::<u8>().add(LIVE_OFFSET).cast::<Live>();
-                    ptr.write(tool.unwrap());
-                    &mut *ptr
-                };
-                self.tool = Some((live, signal));
-            }
+            TrackPlan::Tool(_) => {}
         }
     }
 
@@ -715,7 +754,7 @@ impl Player {
         let render = self.render.as_mut().unwrap();
         self.boundary = Some(render.accepted);
         render.peq.restart();
-        self.install_source(plan, None);
+        self.install_source(plan);
         self.track_end = false;
         self.probing = false;
     }
@@ -835,7 +874,7 @@ impl Player {
         volume: u8,
         capture: &mut dyn FnMut(),
     ) {
-        if let Some((_, current)) = &mut self.tool {
+        if let Some(current) = &mut self.tool {
             *current = desired;
         }
         self.service_capturing(stop, paused, volume, capture);
@@ -963,7 +1002,7 @@ impl Player {
     }
 
     fn play(&mut self, paused: bool, volume: u8, capture: &mut dyn FnMut()) -> Result<(), u8> {
-        if let Some((generator, desired)) = &mut self.tool {
+        if let Some(desired) = self.tool {
             let render = self.render.as_mut().unwrap();
             if !self.digital_only
                 && !self.stopping
@@ -983,8 +1022,13 @@ impl Player {
                 )?;
                 self.volume.applied(value, now_us());
             }
-            let mut service =
-                || render.service_tool(generator, *desired, paused, self.stopping, capture);
+            let mut service = || {
+                // SAFETY: tool is set only after successful init. No IRQ or
+                // capture callback borrows the Live slot.
+                #[expect(unsafe_code)]
+                let generator = unsafe { &mut *Self::live_slot() };
+                render.service_tool(generator, desired, paused, self.stopping, capture)
+            };
             let mut finished = service()?;
             if !finished
                 && !self.digital_only
@@ -1120,6 +1164,7 @@ impl Player {
     }
 
     fn close(&mut self) -> Result<(), u8> {
+        self.retire_tool();
         if let Some(worker) = self.worker.as_mut() {
             worker.client().request_stop();
         }
@@ -1172,7 +1217,6 @@ impl Player {
             Renderer::Retired(render.peq.report(self.output_profile, render.underflows()));
         self.output = None;
         self.source = None;
-        self.tool = None;
 
         {
             self.wav = false;
@@ -1240,6 +1284,7 @@ impl Player {
     }
 
     fn quarantine(&mut self, error: u8) {
+        self.retire_tool();
         if let Some(render) = self.render.as_mut() {
             render.disarm();
         }
@@ -1250,6 +1295,7 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
+        self.retire_tool();
         if let Some(worker) = self.worker.as_mut() {
             worker.client().request_stop();
         }

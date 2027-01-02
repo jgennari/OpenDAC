@@ -509,7 +509,7 @@ impl Render {
     #[cfg(target_arch = "arm")]
     pub(super) fn service_tool(
         &mut self,
-        generator: &mut opendac::signal::Live,
+        generator: &mut crate::dynamic::Live,
         desired: opendac::signal::Signal,
         paused: bool,
         stop: bool,
