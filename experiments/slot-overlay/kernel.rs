@@ -1,7 +1,11 @@
 //! Virtual Nano only. No interrupts or other storage owners in this proof.
 #![no_std]
 #![no_main]
-use core::arch::{asm, global_asm};
+#[cfg(not(storage_probe))]
+use core::arch::asm;
+use core::arch::global_asm;
+#[cfg(storage_probe)]
+mod probe;
 use opendac_board::{
     emmc::{Emmc, app_slot::PrimarySlot},
     sd::Registers,
@@ -65,13 +69,16 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 }
 
 const HEADER: &[u8; 512] = include_bytes!(concat!(env!("OVERLAY_DIR"), "/header"));
+#[cfg(not(storage_probe))]
 include!(concat!(env!("OVERLAY_DIR"), "/records.rs"));
 
+#[cfg(not(storage_probe))]
 #[allow(dead_code)]
 #[path = "../overlay/src/abi.rs"]
 mod abi;
 
 // Only the resident caller can request an image. Never branch to a value from media.
+#[cfg(not(storage_probe))]
 fn invoke(slot: &mut PrimarySlot<Bus>, id: usize, sector: &mut [u8; 512]) -> Result<u32, u32> {
     let start = 2048 + ((id - 1) * 9) as u32;
     slot.read_sector(start, sector).map_err(|_| 3u32)?;
@@ -118,6 +125,7 @@ fn invoke(slot: &mut PrimarySlot<Bus>, id: usize, sector: &mut [u8; 512]) -> Res
         Ok(call(if id == 3 { 1000 } else { 12 }, -5))
     }
 }
+#[cfg(not(storage_probe))]
 fn clear() {
     // Erase on exit, including partial loads, before publishing any result.
     unsafe {
@@ -138,14 +146,23 @@ fn run() -> Result<(), u32> {
     let result = (|| {
         let mut scratch = [0; 512];
         let mut slot = PrimarySlot::verify(&mut dev, HEADER, &mut scratch).map_err(|_| 2u32)?;
-        clear();
-        for (n, id) in [1, 2, 3, 1].into_iter().enumerate() {
-            let answer = invoke(&mut slot, id, &mut scratch);
-            clear();
-            publish(1 + n, answer?);
+        #[cfg(storage_probe)]
+        {
+            probe::check(&mut slot, &mut scratch)
         }
-        Ok(())
+        #[cfg(not(storage_probe))]
+        {
+            clear();
+            for (n, id) in [1, 2, 3, 1].into_iter().enumerate() {
+                let answer = invoke(&mut slot, id, &mut scratch);
+                clear();
+                publish(1 + n, answer?);
+            }
+            Ok(())
+        }
     })();
+    #[cfg(storage_probe)]
+    publish(3, result.as_ref().err().copied().unwrap_or(0));
     if !dev.release() {
         return Err(7);
     }

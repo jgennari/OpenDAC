@@ -39,3 +39,22 @@ The 4 KiB execution window is larger than these modules combined. This proves
 the mechanism and does not demonstrate a net memory saving. Its address
 overlaps historical stock state. See [storage constraints](../../docs/development/110-storage.md)
 before considering any physical experiment.
+
+## Primary-sector qualification
+
+The same command also links a separate read-only [probe](probe.rs).
+Virtual Nano supplies the original 11 MiB image at sector 8192 on both a
+byte-addressed internal SD and a block-addressed MMC. The probe opens the
+ordinary controller and verifies the header. It reads nine fixed sectors
+twice in opposite orders using the board CMD17 driver. Expectations are
+compiled from the clean host image. They cover the table, both ends of RX
+and the companion, padding, mirror and final slot sector. The host compares
+the complete slot after the run. No probe path enters loaded code.
+
+The result mailbox contains overall status, last sector, count of completed
+comparisons and original read status. A transfer failure (3) followed by
+failed release (7) prohibits reuse even if the next request would read a
+different module. A short transfer can fail with successful retirement.
+The negative cases cover an absent header, mutations in each subsequent
+sample, CRC error, timeout and early completion. Modeled address translation
+cannot confirm a physical mapping or a card latency budget.

@@ -22,11 +22,16 @@ rustc --edition=2024 --target "$target" -C opt-level=s -C panic=abort \
     experiments/slot-overlay/tone.rs -o "$OVERLAY_DIR/overlay-tone.elf"
 "$objcopy" -O binary "$OVERLAY_DIR/overlay-tone.elf" "$OVERLAY_DIR/overlay-tone.bin"
 node experiments/slot-overlay/pack.mjs
-rustc --edition=2024 --target "$target" -C opt-level=s -C panic=abort \
-    -L "dependency=$lib/deps" --extern "opendac_board=$lib/libopendac_board.rlib" \
-    -C "link-arg=-T$PWD/experiments/slot-overlay/kernel.ld" \
-    experiments/slot-overlay/kernel.rs -o "$OVERLAY_DIR/kernel.elf"
-"$objcopy" -O binary \
-    "$OVERLAY_DIR/kernel.elf" "$OVERLAY_DIR/kernel.bin"
+build_kernel() {
+    local name=$1
+    shift
+    rustc --edition=2024 --target "$target" -C opt-level=s -C panic=abort "$@" \
+        -L "dependency=$lib/deps" --extern "opendac_board=$lib/libopendac_board.rlib" \
+        -C "link-arg=-T$PWD/experiments/slot-overlay/kernel.ld" \
+        experiments/slot-overlay/kernel.rs -o "$OVERLAY_DIR/$name.elf"
+    "$objcopy" -O binary "$OVERLAY_DIR/$name.elf" "$OVERLAY_DIR/$name.bin"
+}
+build_kernel probe --cfg storage_probe
+build_kernel kernel
 cargo test --offline --locked -p opendac-sim --lib nano::slot_overlay:: \
     -- --ignored --nocapture
