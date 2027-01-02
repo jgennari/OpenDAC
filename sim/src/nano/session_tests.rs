@@ -735,3 +735,6 @@ fn verify_linked_file_loss_exit(nano: &mut Nano) {
     audio_retired(nano);
     check_reserved(nano, "return after SD loss");
 }
+
+#[path = "internal_screen_tests.rs"]
+mod internal_screen_tests;
