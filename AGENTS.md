@@ -31,6 +31,10 @@ Keep [README.md](README.md) current for developers. When adding a feature, expla
 
 Run targeted `cargo test` commands during development and `./scripts/check.sh` for the host suite. Documentation-only edits need link and diff checks, with no artifact rebuild.
 
+### Firmware memory planning
+
+Read the [memory planning guide](docs/development/110-kernel.md) and [current map](docs/firmware/memory-map.md) before changing player features. Measure the base and candidate with the same toolchain and record per-region costs, stack workloads and affected deadlines. Report the limiting region when a gate fails or a planned change will exceed it. Keep the 4 KiB low RX growth reserve separate from the proof page. Never count padding, unqualified banks or simulator-only windows as available player memory. Run `./scripts/slot-overlay.sh` against a built standard slot for changes to the overlay tests, storage mapping or packaging.
+
 ### Physical Nano diagnostics
 
 Follow the [player diagnostics guide](docs/verification/player-qualification.md) for supervised USB Control capture, offline replay and report interpretation. Confirm the audio jack is empty, close other HID clients and connect one Nano. From the repository root run `./scripts/qualify.sh --device nano --suite player --seconds 60`. Tell the operator when sampling starts. Have them play a track and stop before the window closes. Leave the Nano idle for the final stack query.

@@ -138,7 +138,9 @@ cargo run --locked -p opendac-sim -- --firmware player.bin --sd "$HOME/Music"
 
 ### Firmware
 
-The player builds only in the [split layout](docs/development/player-recipe.md#split-decoder). Core A has 224 KiB of resident RX and a 40 KiB RX extension. The companion module carries up to 56 KiB of separately linked Core B code before the extension. Core A uses a separate 8 KiB [foreground arena](docs/development/player-recipe.md#player-memory) after Loader handoff. The desktop emulator, OpenDAC.io and Echo Nano HW 1.0.0 use the same 11 MiB `opendac-player-TAG.bin` slot image. For historical player slots, use the corresponding release tools. See the [build map](docs/build-map.md).
+Read the [v1.1.0 memory planning guide](docs/development/110-kernel.md) before changing firmware placement. The standard player keeps both Core A regions resident. After building a distribution, run `./scripts/slot-overlay.sh` with Node 24 to test [runtime module loading](experiments/slot-overlay/README.md) on Virtual Nano. The experimental kernel is simulator-only.
+
+The player builds only in the [split layout](docs/development/player-recipe.md#split-decoder). Core A has 224 KiB of resident RX and a 48 KiB RX extension. The companion module carries up to 48 KiB of separately linked Core B code before the extension. Core A uses a separate 8 KiB [foreground arena](docs/development/player-recipe.md#player-memory) after Loader handoff. The desktop emulator, OpenDAC.io and Echo Nano HW 1.0.0 use the same 11 MiB `opendac-player-TAG.bin` slot image. For historical player slots, use the corresponding release tools. See the [build map](docs/build-map.md).
 
 Install the [cross-compiler and Rust target](docs/firmware/hardware-player-build.md), then build the player and print its path.
 
@@ -157,7 +159,7 @@ Run `./scripts/overlay-proof.sh` to independently link two Cortex-M3 overlays an
 
 The player [shares identical RX code and constants](docs/development/player-recipe.md#identical-rx-folding); firmware must not depend on distinct function or constant addresses as identity.
 
-After `./scripts/player.sh build`, run `./scripts/player-metrics.sh "$(./scripts/player.sh path)"` to compare code, constants and estimated feature sizes with the previous release and replay playback in the simulator. Distribution builds save [the comparison](docs/verification/metrics.md) in `target/dist/firmware/player-size.json`. The [v0.5.7 memory investigation](docs/development/057-memory.md) covers the linked tests and RAM that still needs hardware qualification.
+After `./scripts/player.sh build`, run `./scripts/player-metrics.sh "$(./scripts/player.sh path)"` to compare code, constants and estimated feature sizes and regional budgets with v1.0.1 and replay playback in the simulator. Distribution builds save [the comparison](docs/verification/metrics.md) in `target/dist/firmware/player-size.json`. The [v0.5.7 memory investigation](docs/development/057-memory.md) covers the linked tests and RAM that still needs hardware qualification.
 
 In Player, choose Artists or Albums to [group tracks across pages](docs/development/054-groups.md). Files opens folders directly. The [128 KiB RAM catalog](docs/development/0510-core.md) starts indexing in the background when Player mounts storage. Artists and Albums share that scan. Hold Back to leave a pending view. On writable FAT32 SD cards, [OPENDAC.IDX](docs/development/0511-library.md) restores the library after reboot while the player checks for changes. Choose **Settings → Rebuild Library** to ignore the cache and refresh metadata. Libraries that exceed capacity may still require a scan per uncached page. See the [build and latency tests](docs/development/0510-bench.md). See [MP3 tags](docs/development/054-id3.md), [missing labels](docs/development/metadata-coverage.md#v054-catalog-fallbacks) and [wheel controls](docs/development/054-controls.md) for limits and targeted tests.
 
