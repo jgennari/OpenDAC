@@ -747,3 +747,31 @@ fn playback_screen_replacement() {
         nano.drain();
     }
 }
+
+#[test]
+#[ignore = "requires a linked player with PLY1 screens"]
+fn wheel_change_during_playback() {
+    use Event::{Back, Rotate, Select};
+    let mut nano = boot(&player_image(), EmmcImage::formatted());
+    start(&mut nano);
+    for event in [Back, Back, Back, Back, Rotate(3), Select, Rotate(6)] {
+        gesture(&mut nano, event, "highlight Display");
+    }
+    assert_bypass(&capture(&mut nano, "before wheel change"), "before");
+    require_text(&nano, "SETTINGS", 2, 0, 1, false);
+    let settings = opendac::device_protocol::framebuffer(nano.frame());
+    for event in [Select, Select, Rotate(-1), Select, Back] {
+        gesture(&mut nano, event, "switch to wheel left");
+    }
+    assert_bypass(&capture(&mut nano, "after wheel change"), "after");
+    let mut turned = opendac::device_protocol::framebuffer(nano.frame());
+    turned.rotate_180();
+    assert_eq!(turned, settings);
+    for event in [Back, Select] {
+        gesture(&mut nano, event, "reopen Settings");
+    }
+    assert_bypass(&capture(&mut nano, "reopened Settings"), "reopened");
+    let mut reopened = opendac::device_protocol::framebuffer(nano.frame());
+    reopened.rotate_180();
+    assert_eq!(reopened, settings);
+}
