@@ -416,7 +416,9 @@ pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
         Page::Home => home(frame, ui),
         Page::Equalizer => peq::render(frame, ui, &mut || {}),
         Page::Tools => tool_card(frame, ui),
-        Page::Settings | Page::EditSetting => settings(frame, ui, &mut || {}),
+        Page::Settings | Page::DisplaySettings | Page::EditWheelPosition | Page::EditSetting => {
+            settings(frame, ui, &mut || {})
+        }
         Page::Tool(Tool::Usb) | Page::UsbStatus => usb(frame, ui),
         Page::Tool(Tool::Notes) => {
             header(frame, b"NOTES");
@@ -578,6 +580,26 @@ fn home_labels(ui: &Ui) -> (&'static [u8], &[u8], Icon) {
 }
 
 fn settings_labels<'a>(ui: &'a Ui, buffer: &'a mut [u8]) -> (&'static [u8], &'a [u8], Icon) {
+    if ui.page == Page::DisplaySettings || ui.page == Page::EditWheelPosition {
+        return (
+            b"WHEEL POSITION",
+            if ui.page == Page::EditWheelPosition {
+                if ui.setting_edit == 0 {
+                    b"LEFT"
+                } else {
+                    b"RIGHT"
+                }
+            } else if ui.wheel_right {
+                b"RIGHT"
+            } else {
+                b"LEFT"
+            },
+            Icon::Sliders,
+        );
+    }
+    if ui.setting == ui.display_setting() {
+        return (b"DISPLAY", b"WHEEL POSITION", Icon::Sliders);
+    }
     if ui.peq.available && ui.setting == super::EQUALIZER_SETTING {
         let subtitle = if ui.peq.enabled {
             peq::trimmed(&ui.peq.active.name)
@@ -662,11 +684,15 @@ fn timer_choices(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
 fn settings(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
     let mut buffer = [0; 4];
     let (title, subtitle, icon) = settings_labels(ui, &mut buffer);
-    if ui.page == Page::Settings {
+    if ui.page == Page::Settings || ui.page == Page::DisplaySettings {
         serviced_card(
             frame,
             ui,
-            (b"SETTINGS", (ui.setting, ui.settings_len())),
+            if ui.page == Page::DisplaySettings {
+                (b"DISPLAY", (0, 1))
+            } else {
+                (b"SETTINGS", (ui.setting, ui.settings_len()))
+            },
             (title, subtitle),
             icon,
             (None, ""),
@@ -1098,7 +1124,7 @@ impl Ui {
         }
         let label: &[u8] = if self.page == Page::Home {
             b"NOW PLAYING"
-        } else if self.page == Page::EditSetting {
+        } else if matches!(self.page, Page::EditSetting | Page::EditWheelPosition) {
             b"CANCEL"
         } else if (!self.nano && self.music_now_playing())
             || self.live_tool != super::LiveTool::Idle
@@ -1242,9 +1268,11 @@ impl Ui {
                 .as_ref()
                 .filter(|browser| browser.nav_card_visible())
                 .map_or(0, |browser| super::music::scroll_step(browser.scroll_ms)),
-            Page::Home | Page::Tools | Page::Settings | Page::Tool(Tool::Usb) => {
-                super::music::scroll_step(self.nav_scroll_ms)
-            }
+            Page::Home
+            | Page::Tools
+            | Page::Settings
+            | Page::DisplaySettings
+            | Page::Tool(Tool::Usb) => super::music::scroll_step(self.nav_scroll_ms),
             _ => 0,
         }
     }
@@ -1271,7 +1299,7 @@ impl Ui {
                 let (title, sub, _) = tool_labels(self, &mut buffer);
                 (title, sub, "")
             }
-            Page::Settings => {
+            Page::Settings | Page::DisplaySettings => {
                 let (title, sub, _) = settings_labels(self, &mut buffer);
                 (title, sub, "")
             }
@@ -1669,7 +1697,10 @@ impl Ui {
         } else if self.page == Page::Home {
             frame.bytes.fill(0);
             home_serviced(frame, self, service);
-        } else if matches!(self.page, Page::Settings | Page::EditSetting) {
+        } else if matches!(
+            self.page,
+            Page::Settings | Page::DisplaySettings | Page::EditWheelPosition | Page::EditSetting
+        ) {
             frame.bytes.fill(0);
             settings(frame, self, service);
         } else {

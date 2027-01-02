@@ -107,6 +107,8 @@ enum Page {
     UsbStatus,
     Tools,
     Settings,
+    DisplaySettings,
+    EditWheelPosition,
     EditSetting,
 }
 
@@ -135,10 +137,12 @@ const SETTINGS: &[(&[u8], &[&[u8]])] = &[
     (b"VOL LIMIT", &[b"25%", b"50%", b"75%", b"100%"]),
     (b"STARTUP VOLUME", &[b"SAFE", b"LAST USED", b"FIXED"]),
     (b"FIXED VOLUME", &[]),
+    (b"DISPLAY", &[]),
 ];
 
 const STARTUP_VOLUME: usize = 4;
 const FIXED_VOLUME: usize = 5;
+const DISPLAY_SETTING: usize = 6;
 const EQUALIZER_SETTING: usize = SETTINGS.len();
 const SAFE_VOLUME: u8 = 15;
 
@@ -230,6 +234,7 @@ pub struct Ui {
     volume: u8,
     startup_volume: StartupVolume,
     fixed_volume: u8,
+    wheel_right: bool,
     settings_restored: bool,
     volume_ms: u32,
     volume_wheel_ms: u32,
@@ -301,6 +306,7 @@ impl Default for Ui {
             volume: 100,
             startup_volume: StartupVolume::Safe,
             fixed_volume: SAFE_VOLUME,
+            wheel_right: true,
             settings_restored: false,
             volume_ms: 0,
             volume_wheel_ms: 0,
@@ -451,7 +457,12 @@ impl Ui {
     pub fn rocker_event(&self, event: Event) -> Event {
         if matches!(
             self.page,
-            Page::Tools | Page::Settings | Page::EditSetting | Page::Tool(Tool::Usb)
+            Page::Tools
+                | Page::Settings
+                | Page::DisplaySettings
+                | Page::EditWheelPosition
+                | Page::EditSetting
+                | Page::Tool(Tool::Usb)
         ) {
             return match event {
                 Event::Previous => Event::Rotate(-1),
@@ -478,6 +489,8 @@ impl Ui {
             Page::Home
                 | Page::Equalizer
                 | Page::Settings
+                | Page::DisplaySettings
+                | Page::EditWheelPosition
                 | Page::EditSetting
                 | Page::Tool(Tool::Usb)
                 | Page::UsbStatus
@@ -512,7 +525,11 @@ impl Ui {
                 HomeItem::Settings => Tool::Screen,
             },
             Page::Tools => Tool::ALL[self.tools_index + 1],
-            Page::Equalizer | Page::Settings | Page::EditSetting => Tool::Screen,
+            Page::Equalizer
+            | Page::Settings
+            | Page::DisplaySettings
+            | Page::EditWheelPosition
+            | Page::EditSetting => Tool::Screen,
             Page::Tool(tool) => tool,
             Page::TuneWave => Tool::Waveform,
             Page::UsbStatus => Tool::Usb,
@@ -543,6 +560,14 @@ impl Ui {
             self.rebuild_library_setting() + 1
         } else if self.peq.available {
             EQUALIZER_SETTING + 1
+        } else {
+            3
+        }
+    }
+
+    fn display_setting(&self) -> usize {
+        if self.music.standalone.is_some() || self.peq.available {
+            DISPLAY_SETTING
         } else {
             2
         }
@@ -595,14 +620,20 @@ impl Ui {
         AUTO_POWER_OFF_MS[self.auto_power_off_index]
     }
 
+    /// Whether the committed wheel position is on the right.
+    pub fn wheel_right(&self) -> bool {
+        self.wheel_right
+    }
+
     fn volume_limit(&self) -> u8 {
         25 * (self.volume_limit_index as u8 + 1)
     }
 
     /// Encode the committed preferences and current volume for persistent storage.
+    /// Format 1 is legacy Left; formats 2 and 3 store Right and Left respectively.
     pub fn settings_bytes(&self) -> [u8; 8] {
         [
-            1,
+            if self.wheel_right { 2 } else { 3 },
             self.volume,
             self.volume_limit_index as u8,
             self.timeout_index as u8,
@@ -629,7 +660,7 @@ impl Ui {
         let Some(startup_volume) = Self::startup_volume_mode(mode as usize) else {
             return false;
         };
-        if version != 1
+        if !matches!(version, 1..=3)
             || last > 100
             || limit >= 4
             || timeout as usize >= TIMEOUTS.len()
@@ -646,6 +677,7 @@ impl Ui {
         self.auto_advance_off = advance_off != 0;
         self.startup_volume = startup_volume;
         self.fixed_volume = fixed;
+        self.wheel_right = version == 2;
         self.volume = match startup_volume {
             StartupVolume::Safe => last.min(SAFE_VOLUME),
             StartupVolume::LastUsed => last,
@@ -681,6 +713,9 @@ impl Ui {
                 self.rebuild_pending = true;
                 self.rebuild_accepted = true;
             }
+            (Page::Settings, Event::Select) if self.setting == self.display_setting() => {
+                self.page = Page::DisplaySettings;
+            }
             (Page::Settings, Event::Select)
                 if self.peq.available && self.setting == EQUALIZER_SETTING =>
             {
@@ -694,6 +729,19 @@ impl Ui {
                 self.rebuild_accepted = false;
                 self.page = Page::Home;
             }
+            (Page::DisplaySettings, Event::Select) => {
+                self.setting_edit = usize::from(self.wheel_right);
+                self.page = Page::EditWheelPosition;
+            }
+            (Page::DisplaySettings, Event::Back) => self.page = Page::Settings,
+            (Page::EditWheelPosition, Event::Rotate(steps)) => {
+                self.setting_edit = offset_index(self.setting_edit, steps, 2);
+            }
+            (Page::EditWheelPosition, Event::Select) => {
+                self.wheel_right = self.setting_edit != 0;
+                self.page = Page::DisplaySettings;
+            }
+            (Page::EditWheelPosition, Event::Back) => self.page = Page::DisplaySettings,
             (Page::EditSetting, Event::Rotate(steps)) => {
                 let len = if self.setting == FIXED_VOLUME {
                     101
@@ -1020,7 +1068,10 @@ impl Ui {
                 }
                 return;
             }
-            Page::Settings | Page::EditSetting => return self.settings_input(event),
+            Page::Settings
+            | Page::DisplaySettings
+            | Page::EditWheelPosition
+            | Page::EditSetting => return self.settings_input(event),
             _ => (),
         }
 
@@ -1069,7 +1120,12 @@ impl Ui {
             Page::Tools => {
                 self.tools_index = offset_index(self.tools_index, detents, Self::TOOLS_LEN)
             }
-            Page::Home | Page::Equalizer | Page::Settings | Page::EditSetting => unreachable!(),
+            Page::Home
+            | Page::Equalizer
+            | Page::Settings
+            | Page::DisplaySettings
+            | Page::EditWheelPosition
+            | Page::EditSetting => unreachable!(),
             Page::Tool(Tool::Tone) | Page::TuneWave => {
                 let hz = i64::from(self.hz) + i64::from(detents) * i64::from(self.tone_step());
                 self.set_hz(hz.clamp(i64::from(MIN_HZ), i64::from(MAX_HZ)) as u32);
@@ -1180,7 +1236,11 @@ impl Ui {
         if nav_scroll
             && matches!(
                 self.page,
-                Page::Home | Page::Tools | Page::Settings | Page::Tool(Tool::Usb)
+                Page::Home
+                    | Page::Tools
+                    | Page::Settings
+                    | Page::DisplaySettings
+                    | Page::Tool(Tool::Usb)
             )
         {
             self.nav_scroll_ms = self.nav_scroll_ms.saturating_add(elapsed_ms);

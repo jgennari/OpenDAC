@@ -486,7 +486,14 @@ fn battery_settings_menu_and_editors() {
         assert_eq!(ui.setting, setting);
         check_page_battery(&mut ui);
         ui.input(Select);
-        assert_eq!(ui.page, Page::EditSetting);
+        assert_eq!(
+            ui.page,
+            if setting == super::super::DISPLAY_SETTING {
+                Page::DisplaySettings
+            } else {
+                Page::EditSetting
+            }
+        );
         check_page_battery(&mut ui);
         ui.input(Back);
         ui.input(Rotate(1));

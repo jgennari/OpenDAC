@@ -539,6 +539,8 @@ impl Ui {
                 | Page::Equalizer
                 | Page::Tool(Tool::Music)
                 | Page::Settings
+                | Page::DisplaySettings
+                | Page::EditWheelPosition
                 | Page::EditSetting
         )
     }
@@ -565,6 +567,8 @@ impl Ui {
                 Page::Home
                     | Page::Equalizer
                     | Page::Settings
+                    | Page::DisplaySettings
+                    | Page::EditWheelPosition
                     | Page::EditSetting
                     | Page::Tool(Tool::Music)
             )
