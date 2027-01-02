@@ -1,3 +1,11 @@
+// The snapshot API is staged for reexport by the overlay integration.
+#[allow(dead_code)]
+mod capture;
+#[allow(dead_code)]
+mod renderer;
+#[allow(unused_imports)]
+pub use renderer::EqSnapshot;
+
 use super::{Framebuffer, Ui, caption, decimal, ink, measure};
 use crate::peq::{Band, Kind};
 use crate::ui::peq::{
@@ -176,9 +184,8 @@ fn filename(frame: &mut Framebuffer, y: usize, bytes: &[u8], offset: usize) {
     }
 }
 
-pub(super) fn render(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
-    let eq = &ui.peq;
-    let title: &[u8] = match eq.screen {
+fn title(eq: &Equalizer) -> &[u8] {
+    match eq.screen {
         Screen::Overview => trimmed(&eq.active.name),
         Screen::Sources => b"PRESET SOURCES",
         Screen::Presets => SOURCES[eq.source as usize],
@@ -215,7 +222,29 @@ pub(super) fn render(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()
             Action::Trim => b"RAISE OUTPUT?",
         },
         Screen::Error => b"EQ STATUS",
-    };
+    }
+}
+
+fn overview_action(eq: &Equalizer) -> &'static [u8] {
+    match eq.focus {
+        _ if eq.reason_ms != 0
+            && eq.engine.signal == SignalState::Skip
+            && !eq.engine.reason.is_empty() =>
+        {
+            eq.engine.reason
+        }
+        _ if eq.preference_failed => b"SETTINGS UNSAVED",
+        0 if eq.enabled => b"DISABLE",
+        0 => b"ENABLE",
+        8 => eq.warning().unwrap_or(b"HEADROOM"),
+        _ if eq.hint != 0 => b"PREV DRY / NEXT WET",
+        i => OVERVIEW[i],
+    }
+}
+
+pub(super) fn render(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()) {
+    let eq = &ui.peq;
+    let title = title(eq);
     let label = status(eq);
     let chip = 126 - measure(label, true);
     let start = if eq.screen == Screen::Inspector {
@@ -246,20 +275,7 @@ pub(super) fn render(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()
         Screen::Overview => {
             response(frame, eq, false, service);
             let mut number = [0; 10];
-            let action: &[u8] = match eq.focus {
-                _ if eq.reason_ms != 0
-                    && eq.engine.signal == SignalState::Skip
-                    && !eq.engine.reason.is_empty() =>
-                {
-                    eq.engine.reason
-                }
-                _ if eq.preference_failed => b"SETTINGS UNSAVED",
-                0 if eq.enabled => b"DISABLE",
-                0 => b"ENABLE",
-                8 => eq.warning().unwrap_or(b"HEADROOM"),
-                _ if eq.hint != 0 => b"PREV DRY / NEXT WET",
-                i => OVERVIEW[i],
-            };
+            let action = overview_action(eq);
             caption(frame, 2, 25, action, if eq.hint == 0 { 75 } else { 102 });
             let trim = fixed(i32::from(eq.engine.trim), 1, &mut number);
             ink(frame, 126 - measure(trim, true), 25, trim, true, 1);
@@ -491,3 +507,6 @@ pub(super) fn render(frame: &mut Framebuffer, ui: &Ui, service: &mut dyn FnMut()
     }
     service();
 }
+
+#[cfg(test)]
+mod parity;
