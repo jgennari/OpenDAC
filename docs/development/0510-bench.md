@@ -1,6 +1,6 @@
 # First Artists and Albums open
 
-The linked Virtual Nano test times a Select gesture until the OLED shows the expected first three rows. The fixture has 256 WAV files in reverse order with distinct artists and albums. Each measurement starts with a new Nano. The test samples every 200,000 simulated cycles and counts single-sector SD read commands. Timings include the modeled button and display.
+The linked Virtual Nano test times a Select gesture until the OLED shows the expected first three rows. The fixture has 256 WAV files in reverse order with distinct artists and albums. Each measurement starts with a new Nano. The original test sampled every 200,000 simulated cycles and counted single-sector SD read commands. For v1.0.1 the test samples every 20,000 cycles to resolve completion just below the unchanged 21 million cycle limit. Immediate selection took 20.82 million simulated cycles for both views. Reopening either view required no additional reads. Timings include the modeled button and display.
 
 | Time allowed for indexing after Rotate | v0.5.9 Artists | v0.5.9 Albums | v0.5.10 Artists | v0.5.10 Albums |
 | --- | ---: | ---: | ---: | ---: |

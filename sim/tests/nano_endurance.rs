@@ -2692,8 +2692,10 @@ fn first_group_load_reuses_background_scan() {
                 let before = nano.sd_reads();
                 let start = nano.cycles();
                 nano.input(Select);
-                for _ in 0..800 {
-                    nano.run(100_000).unwrap();
+                // Resolve completion within the last 200k-cycle interval
+                // before the deadline. Each budget unit runs two cycles.
+                for _ in 0..8000 {
+                    nano.run(10_000).unwrap();
                     if exact(&nano, &expected) {
                         break;
                     }
