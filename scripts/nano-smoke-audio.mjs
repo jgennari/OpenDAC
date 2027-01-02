@@ -297,6 +297,9 @@ export function measure(capture, mark) {
         priorEnd = stop;
     }
     return {
+        crossings,
+        // A block that straddles a dropout can contribute its full frame count
+        // with only a few crossings. Pitch is meaningful after continuity passes.
         pitchHz: crossings.map((count) => count / (heard / rate)),
         signalSeconds: heard / rate,
         audioClockSeconds: end - begin,
@@ -313,6 +316,22 @@ export function measure(capture, mark) {
         minimumAtSeconds,
         minReserveMs: Number.isFinite(minReserve) ? minReserve * 1000 : null,
     };
+}
+
+export function verifyTrackMetrics(metrics, hz) {
+    assert.equal(metrics.missingCaptureFrames, 0, 'Chrome capture discontinuity');
+    assert.equal(metrics.clockDriftFrames, 0, 'Audio clock and rendered sample count diverged');
+    assert.equal(metrics.outputUnderruns, 0, 'Audio destination underruns');
+    assert.ok(metrics.maxZeroMs <= 1, 'Sub-quantum audio destination dropout');
+    assert.equal(metrics.queueGaps, 0, 'Web Audio source queue underruns');
+    if (metrics.scheduledBuffers > 0) assert.ok(metrics.minReserveMs > 0, 'Audio source queue ran dry');
+    for (const [channel, expected] of hz.entries()) {
+        assert.ok(Math.abs(metrics.pitchHz[channel] - expected) <= 2,
+            `Channel ${channel} pitch ${metrics.pitchHz[channel]} Hz, expected ${expected} Hz`);
+    }
+    assert.ok(Math.abs(metrics.signalSeconds - seconds) <= 0.10, 'Rendered signal duration out of tolerance');
+    assert.ok(Math.abs(metrics.audioClockSeconds - seconds) <= 0.10, 'Audio clock duration out of tolerance');
+    assert.ok(Math.abs(metrics.wallSeconds - seconds) <= 0.25, 'Playback did not sustain wall-clock real time');
 }
 
 async function quietAfter(page, waitFor, mark, label) {
@@ -476,19 +495,7 @@ export async function verifyAudio(page, fixtures, { home, waitFor, stableOled, r
                     assert.ok(timing.activeSeconds > 0 && timing.producedSeconds >= seconds - 0.1,
                         'Incomplete Nano worker playback profile');
                     assert.ok(start.startMs <= startLimitMs, 'Play to audio exceeded 1.5 s');
-                    for (const [channel, expected] of hz.entries()) {
-                        assert.ok(Math.abs(metrics.pitchHz[channel] - expected) <= 2,
-                            `Channel ${channel} pitch ${metrics.pitchHz[channel]} Hz, expected ${expected} Hz`);
-                    }
-                    assert.ok(Math.abs(metrics.signalSeconds - seconds) <= 0.10, 'Rendered signal duration out of tolerance');
-                    assert.ok(Math.abs(metrics.audioClockSeconds - seconds) <= 0.10, 'Audio clock duration out of tolerance');
-                    assert.ok(Math.abs(metrics.wallSeconds - seconds) <= 0.25, 'Playback did not sustain wall-clock real time');
-                    assert.equal(metrics.outputUnderruns, 0, 'Audio destination underruns');
-                    assert.ok(metrics.maxZeroMs <= 1, 'Sub-quantum audio destination dropout');
-                    assert.equal(metrics.missingCaptureFrames, 0, 'Chrome capture discontinuity');
-                    assert.equal(metrics.clockDriftFrames, 0, 'Audio clock and rendered sample count diverged');
-                    assert.equal(metrics.queueGaps, 0, 'Web Audio source queue underruns');
-                    if (metrics.scheduledBuffers > 0) assert.ok(metrics.minReserveMs > 0, 'Audio source queue ran dry');
+                    verifyTrackMetrics(metrics, hz);
                 } else {
                     const beforeVolume = volumePixels(await readOled());
                     assert.ok(beforeVolume, 'No Now Playing OLED during audible playback');
