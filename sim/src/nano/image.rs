@@ -944,10 +944,10 @@ mod tests {
         let mut metadata = [0; 24];
         metadata[..8].copy_from_slice(b"ODSIG120");
         let mut bytes = vec![0; SIGNAL_BYTES];
-        for (index, checksum) in [0xf7b82943, 0x5e261581].into_iter().enumerate() {
+        for index in 0..2 {
             let kind = index as u32 + 1;
             let extent = &mut bytes[index * (SIGNAL_BYTES / 2)..];
-            for (word, value) in [u32::from_le_bytes(*b"SIG1"), 1, kind, 520, 33, 35, 4, 4]
+            for (word, value) in [u32::from_le_bytes(*b"SIG1"), 1, kind, 520, 33, 35, 144, 8]
                 .into_iter()
                 .enumerate()
             {
@@ -955,7 +955,11 @@ mod tests {
             }
             extent[519] = kind as u8;
             put(&mut metadata, 8 + index * 8, 520);
-            put(&mut metadata, 12 + index * 8, checksum);
+            put(
+                &mut metadata,
+                12 + index * 8,
+                signal_store::crc32(&extent[..520]),
+            );
         }
         (metadata, bytes)
     }

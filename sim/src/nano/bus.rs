@@ -210,6 +210,7 @@ pub struct Board {
     stuck_at: Option<(u64, u64)>,
     pub(super) replay: Option<replay::Replay>,
     pub(super) sd: Sd,
+    pub(super) slot_only: bool,
     pub(super) emmc: Option<Box<emmc::Controller>>,
     pub(super) audio: Audio,
     usb: UsbController,
@@ -306,6 +307,7 @@ impl Board {
             replay: None,
             sd: Sd::default(),
             emmc: None,
+            slot_only: false,
             audio: Audio::default(),
             usb: UsbController::default(),
         };
@@ -875,6 +877,21 @@ impl Board {
                     self.core_a_last_cvr_cycle = self.cycles;
                 }
                 self.local_timer().read(address)
+            }
+            // A virtual firmware slot does not imply an installed user
+            // volume. Only expose the synthetic card during LiveTools (5).
+            // Explicitly mounted cards always use ordinary presence semantics.
+            address
+                if address == emmc::BASE + emmc::STATUS && self.slot_only && {
+                    use opendac::nano_layout::{CRASH_BASE, CRASH_SESSION_OFFSET};
+                    memory_read(
+                        &self.ram,
+                        (CRASH_BASE + CRASH_SESSION_OFFSET - RAM_BASE) as usize,
+                        4,
+                    ) != Some(5)
+                } =>
+            {
+                0
             }
             emmc::BASE..=0x6003_0fff if self.emmc.is_some() => {
                 if self.core == Core::A {

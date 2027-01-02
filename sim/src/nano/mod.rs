@@ -117,6 +117,7 @@ impl Nano {
         if let Some(backing) = &signal_backing {
             let mut card = EmmcImage::formatted_internal_sd();
             backing.populate(&mut card);
+            board.slot_only = true;
             board.emmc = Some(Box::new(emmc::Controller::new(card)));
         }
         if let Some(extension) = image.extension {
@@ -521,6 +522,7 @@ impl Nano {
 
     /// Attach internal media exactly as supplied. Use for missing or damaged player sectors.
     pub fn attach_emmc_raw(&mut self, image: EmmcImage) {
+        self.board.slot_only = false;
         self.board.emmc = Some(Box::new(emmc::Controller::new(image)));
     }
 

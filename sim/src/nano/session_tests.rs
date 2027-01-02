@@ -366,7 +366,7 @@ pub(super) fn check_reserved(nano: &mut Nano, stage: &str) {
 
 #[test]
 #[ignore = "requires a freshly linked player ELF"]
-fn linked_tools_leaves_future_window_intact() {
+fn linked_tools_overlay() {
     const START: u32 = 0x0301_8000;
     const END: u32 = 0x0301_c000;
 
@@ -380,49 +380,51 @@ fn linked_tools_leaves_future_window_intact() {
         control_input(&mut nano, &mut seq, event);
     }
 
-    // The first start runs the full arena proof. Seed the window only after
-    // that one-time probe, when the same-boot restart can reuse its result.
-    let expected: Vec<_> = (START..END).step_by(4).map(|address| !address).collect();
-    let check_window = |nano: &mut Nano, stage: &str| {
-        for (address, &value) in (START..END).step_by(4).zip(&expected) {
-            assert_eq!(
-                nano.board.read(address, 4).unwrap(),
-                value,
-                "{stage} changed {address:#010x}"
-            );
-        }
+    let card = nano.take_emmc().unwrap();
+    let expected: Vec<u8> = (0..32)
+        .flat_map(|i| card.read_sector(8192 + 4096 + i).unwrap())
+        .collect();
+    assert_eq!(&expected[..4], b"SIG1");
+    nano.attach_emmc_raw(card);
+    let window = |nano: &mut Nano| -> Vec<u8> {
+        (START..END)
+            .step_by(4)
+            .flat_map(|a| nano.board.read(a, 4).unwrap().to_le_bytes())
+            .collect()
     };
     for pass in 0..2 {
         nano.drain_wire();
         control_input(&mut nano, &mut seq, Event::Play);
-        if pass == 1 {
-            check_window(&mut nano, "Tools start");
-        }
         assert!(
             (0..120).any(|_| {
                 nano.run(250_000).unwrap();
                 nano.drain_wire().iter().any(|&word| word != 0) && nano.codec_unmuted()
             }),
-            "Tools did not reach audible PCM on pass {pass}"
+            "Tools did not play on pass {pass}, owner {} {:?}",
+            owner(&mut nano),
+            nano.playback_probe()
         );
-        assert_eq!(owner(&mut nano), 5, "LiveTools reservation");
-        assert!(nano.board.cal_reset_asserted(), "Tools released CAL reset");
-        if pass == 1 {
-            check_window(&mut nano, "Tools PCM");
-        }
-
+        assert_eq!(owner(&mut nano), 5);
+        assert!(nano.board.cal_reset_asserted());
+        assert!(window(&mut nano) == expected);
         control_input(&mut nano, &mut seq, Event::Back);
         nano.run(16_000_000).unwrap();
         audio_retired(&mut nano);
-        assert_eq!(owner(&mut nano), 1, "Control reservation");
-        if pass == 0 {
-            for (address, &value) in (START..END).step_by(4).zip(&expected) {
-                nano.board.write(address, 4, value).unwrap();
-            }
-        } else {
-            check_window(&mut nano, "Tools retirement");
-        }
+        assert_eq!(owner(&mut nano), 1);
+        assert!(window(&mut nano).iter().all(|&b| b == 0));
     }
+    let mut card = nano.take_emmc().unwrap();
+    let mut sector = card.read_sector(8192 + 4097).unwrap();
+    sector[14] ^= 1;
+    card.store(8192 + 4097, sector);
+    nano.attach_emmc_raw(card);
+    nano.drain_wire();
+    control_input(&mut nano, &mut seq, Event::Play);
+    nano.run(16_000_000).unwrap();
+    assert_eq!(owner(&mut nano), 1);
+    assert!(!nano.codec_unmuted());
+    assert!(nano.drain_wire().iter().all(|&v| v == 0));
+    assert!(window(&mut nano).iter().all(|&b| b == 0));
 
     let peaks = nano.stack_watermarks().unwrap();
     println!("Tools restart: {peaks:?}");
