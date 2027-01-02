@@ -156,3 +156,67 @@ render. Split the renderer into bounded synchronous steps with resident
 service between calls. Compare the longest gap as well as the call count.
 An uninterrupted whole-frame call risks starving audio even when the
 pixels match.
+
+## First integrated playback build (6970e2d)
+
+**Simulator candidate only. Do not install.** Build the player with
+`./scripts/with-mp3-toolchain.sh ./scripts/player.sh build` and set
+`NANO_RX` to the absolute ELF path from `./scripts/player.sh path`.
+Run `cargo test --offline --locked -p opendac-sim --test nano_endurance playback_screen_replacement -- --ignored --nocapture`.
+The [renderer build](../../scripts/signal-overlay.sh) links each image
+twice and audits its ELF. Both entries run at 0x03040021. The
+[resident directory](../../src/playback_store.rs) begins with ODPLY130,
+then the Settings and EQ headers, each immediately followed by its own
+CRC32 over the declared bytes. The fixed 32-byte PLY1 header has eight
+little-endian words for magic, ABI, ID, length, Thumb entry offset, slot
+byte offset, execution base and zero flags. Store extents start at
+0x208000 and 0x210000. Empty legacy tails and SIG1 remain supported.
+
+[Screen loading](../../board/src/bin/player/media/screens.rs) currently
+uses the SD playback transaction also used for preset writes. Defer on
+internal playback, low reserve or an approaching boundary. Revoke before
+writing, check admission between sectors and poll the service-aware bus
+after each 256 bytes of destination CRC. Require storage retirement
+before instruction synchronization and publication. Calls and audio
+service callbacks are synchronous. No entry survives return. During
+Music, OVL1 reports ID, length, CRC, cold ticks, ready and error.
+Busy, storage/validation and retirement failures are codes 1, 2 and 3.
+The resident UI remains reachable on failure in this first build.
+
+Rust 1.96.0 on macOS arm64 produced ELF SHA-256
+`4f23a0b22f58b34acb511fa8b2302385421c71af866b7e9a38794fe7f57bb1bf`
+and standard 11 MiB candidate SHA-256
+`51b87e259c442e3718b3c66c2b9cf7676fa484c4da148574f0e9ceb19c5e0a2e`.
+The Settings and EQ images are 6,270 and 3,890 bytes.
+
+| Free bytes | v1.2 baseline | First integrated link |
+| --- | ---: | ---: |
+| Low RX after 4,096 B reserve | 7,520 | 2,964 |
+| Permanent extension | 4,204 | 2,504 |
+| CAL per copy | 4,024 | 4,056 |
+| Foreground | 864 | 832 |
+
+The linked 5,066-frame music ring remains intact. No net resident gain
+yet. Remove duplicate renderer bodies, qualify a stopped preload and
+internal playback path, test corruption, reset and timing under load,
+and prove the window physically before shipping. The optional loader
+must never become a prerequisite for startup or recovery.
+
+### Linked results
+
+The three Virtual Nano endurance tests `playback_screen_replacement`,
+`settings_and_home_keep_music_running_until_explicit_return` and
+`peq_listener_flow_during_playback` passed on the ELF above. At 48 MHz,
+the replacement test reported 2,468,305 ticks for Settings, unchanged
+on wheel rotation, 1,951,442 ticks for EQ and 2,251,839 ticks for
+Settings again. The corresponding load times were 51.42, 40.66 and
+46.91 ms. MSP peaked at 112 B and PSP at 7,192 B. This covers a 48 kHz
+SD WAV workload only. It does not measure high-rate refill latency or
+physical output. `./scripts/slot-overlay.sh target/paired-slot.candidate`
+passed on the standard slot. That independent proof exercises synthetic
+records and SIG1. The linked endurance test exercises PLY1.
+
+The v1.2 [main browser check](https://github.com/jgennari/OpenDAC/actions/runs/53306147645)
+recorded 23 FLAC queue gaps and 23 output underruns. The browser
+test now checks continuity first and reports crossing counts. All
+timing and pitch limits are unchanged. Repeat on an unloaded host.
