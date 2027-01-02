@@ -630,10 +630,10 @@ impl Ui {
     }
 
     /// Encode the committed preferences and current volume for persistent storage.
-    /// Format 1 is legacy Left; formats 2 and 3 store Right and Left respectively.
+    /// Keep the original payload for Left. Format 2 uses the same fields with Right.
     pub fn settings_bytes(&self) -> [u8; 8] {
         [
-            if self.wheel_right { 2 } else { 3 },
+            if self.wheel_right { 2 } else { 1 },
             self.volume,
             self.volume_limit_index as u8,
             self.timeout_index as u8,
@@ -660,7 +660,7 @@ impl Ui {
         let Some(startup_volume) = Self::startup_volume_mode(mode as usize) else {
             return false;
         };
-        if !matches!(version, 1..=3)
+        if !matches!(version, 1 | 2)
             || last > 100
             || limit >= 4
             || timeout as usize >= TIMEOUTS.len()

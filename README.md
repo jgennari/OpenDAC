@@ -2,7 +2,7 @@
 
 OpenDAC is Rust firmware for the **FiiO SNOWSKY Echo Nano**. The Nano uses a [Rockchip RK NanoD](https://rockchip.fr/RKNanoD%20datasheet%20V1.8.pdf) processor and a [Cirrus Logic CS43131](https://www.cirrus.com/products/cs43131) DAC with an integrated headphone amplifier. Play music from a microSD card, generate test tones, or use the Nano as a USB DAC. You can run the firmware in your browser and contribute without owning the hardware.
 
-[![Virtual Nano playing Midnight Train by Joy Bell with stereo meters and a FLAC timeline](docs/simulator/screens/v053/emulator.png)](https://opendac.io/)
+[![Virtual Nano with the wheel on the right and buttons below](docs/simulator/emulator.png)](https://opendac.io/)
 
 **[Try OpenDAC](https://opendac.io/) · [Download the emulator](https://github.com/jgennari/OpenDAC/releases/latest) · [Fork the repo](https://github.com/jgennari/OpenDAC/fork) · [Contribute](#contribute) · [Build and test](#build-and-test)**
 
@@ -13,6 +13,10 @@ OpenDAC is Rust firmware for the **FiiO SNOWSKY Echo Nano**. The Nano uses a [Ro
 For an **experimental first install**, open [OpenDAC.io](https://opendac.io/) in desktop Chrome and choose **Install on Nano**. Read the [backup and restore guide](docs/deploy.md#website-first-install-and-restore) first. The installer supports recognized stock SW 1.6.0 on HW 1.0.0. Browser tests use a simulated Loader. A failed write can leave the Nano unusable.
 
 ## Player screens
+
+Fresh installations start with the wheel on the right and buttons below. Existing preferences keep the wheel on the left. To change sides, open **Settings → Display → Wheel position**, turn to **Left** or **Right**, then click the wheel and turn the Nano over end to end. Hold the wheel to cancel an edit.
+
+In [Virtual Nano](sim/README.md#controls), press **R** to rotate the case and OLED together. Desktop and browser remember the case orientation separately for each firmware image. Press **R** once if an older image starts upside down. See the [orientation checks](docs/simulator/interface.md#wheel-position) for build and test commands.
 
 Browse folders under **Player → Files** or find music by artist and album. On Nano hardware, click **Files** to choose **SD Card** or **Internal Storage**, then click the chosen source to browse it. Internal Storage can be selected with no SD card inserted. Switching sources stops the current stream and remounts the chosen volume. The desktop and web emulators open the SD card directly. Linked tests can also attach a virtual eMMC. Play WAV, FLAC and MP3 files. The same rounded highlight follows the wheel in the storage selector, artist and album lists, and track lists. The play icon marks the track you hear.
 

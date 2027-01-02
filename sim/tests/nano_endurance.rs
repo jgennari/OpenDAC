@@ -2987,3 +2987,50 @@ fn emmc_settings_interrupted_idle_writes() {
     let mut nano = cold_boot(retried);
     open_timeout(&mut nano, 3);
 }
+
+#[test]
+#[ignore = "requires the linked player"]
+fn wheel_position_survives_cold_boot() {
+    use Event::{Next, Previous, Rotate, Select};
+    use opendac_sim::nano::EmmcImage;
+
+    let image = player_image();
+    let boot = |storage| {
+        let mut nano = Nano::load(&image).unwrap();
+        nano.attach_emmc(storage);
+        nano.run(24_000_000).unwrap();
+        nano
+    };
+    let mut nano = boot(EmmcImage::formatted_internal_sd());
+    let home = opendac::device_protocol::framebuffer(nano.frame());
+    assert!(!home.is_blank());
+    settle(&mut nano, Next, "right rocker to Tools");
+    let tools = opendac::device_protocol::framebuffer(nano.frame());
+    assert_ne!(home, tools);
+    settle(&mut nano, Previous, "left rocker to Home");
+    assert!(matches_screen(&nano, &home, 9..32, 128));
+    for event in [
+        Rotate(3),
+        Select,
+        Rotate(6),
+        Select,
+        Select,
+        Rotate(-1),
+        Select,
+    ] {
+        settle(&mut nano, event, "choose wheel left");
+    }
+    nano.run(75_000_000).unwrap();
+    let mut nano = boot(nano.take_emmc().unwrap());
+    let upright = |nano: &Nano| {
+        let mut frame = opendac::device_protocol::framebuffer(nano.frame());
+        frame.rotate_180();
+        frame
+    };
+    assert_eq!(upright(&nano), home);
+    // The same physical rocker end now goes forward and the wheel reverses.
+    settle(&mut nano, Previous, "left chassis forward rocker");
+    assert_eq!(upright(&nano), tools);
+    settle(&mut nano, Rotate(1), "left chassis scroll up");
+    assert_eq!(upright(&nano), home);
+}

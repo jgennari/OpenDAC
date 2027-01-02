@@ -20,6 +20,9 @@ SECTIONS {
         KEEP(*(.text.companion_entry))
         *(.text._ZN7opendac2ui7display* .text._ZN7opendac2ui3peq*)
         *(.text._ZN13opendac_board7library6player5mount*)
+        /* Foreground preference restore and save run after extension validation. */
+        *(.text._ZN6player5media11preferences11Preferences*
+          .text._ZN13opendac_board11preferences17save_with_scratch*)
         *(.text._ZN6player6device3peq*)
         *(.text._ZN7opendac3peq3dsp6design11Preparation*)
         *(.text._ZN6player5media9equalizer7Library7poll_on*

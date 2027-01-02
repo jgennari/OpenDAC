@@ -2321,7 +2321,7 @@ fn settings_restore_applies_each_startup_mode_and_limit() {
         (2, 1, 0, 0),
     ] {
         assert!(ui.restore_settings([1, last, 0, 3, 5, 1, mode, fixed]));
-        assert_eq!(ui.settings_bytes(), [3, expected, 0, 3, 5, 1, mode, fixed]);
+        assert_eq!(ui.settings_bytes(), [1, expected, 0, 3, 5, 1, mode, fixed]);
         assert_eq!(ui.music_volume(), expected);
     }
 }
@@ -2336,7 +2336,7 @@ fn settings_restore_rejects_invalid_payloads_before_mutation() {
     let valid = [1, 50, 3, 3, 5, 1, 1, 100];
     for (index, invalid) in [
         (0, 0),
-        (0, 4),
+        (0, 3),
         (1, 101),
         (2, 4),
         (3, 4),
@@ -2348,10 +2348,10 @@ fn settings_restore_rejects_invalid_payloads_before_mutation() {
         let mut bytes = valid;
         bytes[index] = invalid;
         assert!(!ui.restore_settings(bytes), "accepted invalid byte {index}");
-        assert_eq!(ui.settings_bytes(), [3, 0, 2, 2, 4, 0, 1, 35]);
+        assert_eq!(ui.settings_bytes(), original);
     }
     assert!(ui.restore_settings(valid));
-    assert_eq!(ui.settings_bytes(), [3, 50, 3, 3, 5, 1, 1, 100]);
+    assert_eq!(ui.settings_bytes(), valid);
 }
 
 #[test]
@@ -2374,13 +2374,13 @@ fn wheel_position_menu_commits_cancels_and_restores_legacy() {
     ui.input(Rotate(-1));
     ui.input(WheelClick);
     assert!(!ui.wheel_right());
-    assert_eq!(ui.settings_bytes()[0], 3);
+    assert_eq!(ui.settings_bytes()[0], 1);
     let mut restored = Ui::nano();
     assert!(restored.restore_settings(ui.settings_bytes()));
     assert!(!restored.wheel_right());
     assert!(restored.restore_settings([1, 42, 2, 1, 4, 1, 1, 30]));
     assert!(!restored.wheel_right());
-    assert_eq!(restored.settings_bytes(), [3, 42, 2, 1, 4, 1, 1, 30]);
+    assert_eq!(restored.settings_bytes(), [1, 42, 2, 1, 4, 1, 1, 30]);
     assert!(restored.restore_settings([2, 42, 2, 1, 4, 1, 1, 30]));
     assert!(restored.wheel_right());
 }

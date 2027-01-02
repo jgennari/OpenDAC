@@ -246,3 +246,22 @@ This inventory covers the standard OpenDAC v0.5.0 player at commit `d15b039`. It
 - The [unloaded v0.4.0 bench run](../verification/v040-nano.md) checked digital behavior over USB. Physical legibility, button feel, battery endurance and analog performance need separate checks. Keep headphones and speakers disconnected from bench hardware pending [electrical qualification](../verification/analog-evidence.md).
 
 [Controls](../firmware/controls.md) · [Music](../development/music.md) · [Live tools](../firmware/live-tools.md) · [USB modes](../firmware/usb-modes.md) · [Renderer](../../src/ui/display.rs) · [GitHub Issues](https://github.com/jgennari/OpenDAC/issues)
+
+## Wheel position
+
+OpenDAC saves the committed wheel position with the other preferences on Internal. The original eight-byte payload (version 1) means Left. Version 2 has the same fields and means Right. A missing or invalid record uses the fresh default of Right. A physical change rotates the OLED and reverses the wheel and rocker inputs. USB Control continues to send logical inputs and mirror upright pixels.
+
+Virtual Nano uses a wheel-right reference for the physical panel. All images control both OLED axes with the same segment and scan commands. **R** turns the case, display and physical inputs together. It leaves the running firmware alone. The desktop app and browser store the case position locally under a SHA-256 digest of the image bytes. The command-line snapshot tool starts wheel-right every time and takes an optional `rotate` action.
+
+Build and test from the repository root.
+
+```sh
+./scripts/player.sh build
+cargo test -p opendac wheel_position
+cargo test --release -p opendac-sim --test nano_endurance wheel_position_survives_cold_boot -- --ignored
+./scripts/build-dist.sh --verify
+```
+
+On desktop and web, start a fresh image, scroll down to Tools and back up to Player. Check that the rocker ends and bracket keys agree. Press **R** and confirm the screen turns with the case. Restart that image and check the position is retained. A different image should start wheel-right. Set OpenDAC to Left, align the case and repeat the input checks.
+
+On hardware, compare both positions with headphones connected and playback stopped. Check grip, thumb reach, cable clearance and readability in each hand. Allow the preference to save on Internal, restart and verify the display, wheel, rocker and wake behavior. Keep these observations separate from simulator results.

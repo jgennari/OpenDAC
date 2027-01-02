@@ -78,10 +78,10 @@ pub fn load(key: &str) -> Orientation {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save(key: &str, orientation: Orientation) {
     let Some(path) = path(key) else { return };
-    if let Some(parent) = path.parent() {
-        if std::fs::create_dir_all(parent).is_err() {
-            return;
-        }
+    if let Some(parent) = path.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return;
     }
     let _ = std::fs::write(path, encode(orientation));
 }

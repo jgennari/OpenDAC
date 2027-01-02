@@ -132,6 +132,7 @@ async function checkWheel(page, canvas, errors) {
     await canvas.scrollIntoViewIfNeeded();
     const { x, y, scale } = await panelGeometry(canvas);
     const scroll = await page.evaluate(() => scrollY);
+    let uprightHome;
     for (const right of [true, false]) {
         if (!right) await page.keyboard.press('r');
         await page.mouse.move(x + (right ? 1010 : 110) * scale, y + 258 * scale);
@@ -143,19 +144,28 @@ async function checkWheel(page, canvas, errors) {
         };
         await delay(500);
         const home = await waitFor('home card', menu, errors);
-        await page.mouse.wheel(0, 1);
+        if (right) uprightHome = home;
+        else assert.equal(home, uprightHome, 'R must turn the OLED with the case');
+        // The firmware is still wheel-right when the case is upside down.
+        await page.mouse.wheel(0, right ? 1 : -1);
         await waitFor('one small scroll to move the menu', async () => {
             const next = await menu();
             return next && next !== home;
         }, errors);
-        await page.mouse.wheel(0, -120);
+        await page.mouse.wheel(0, right ? -120 : 120);
         await waitFor('reverse scroll to restore home', async () => await menu() === home, errors);
         assert.equal(await page.evaluate(() => scrollY), scroll, 'Scrolling the wheel moved the page');
     }
+    await page.reload();
+    await waitFor('restored wheel-left image', () => readOled(page, canvas, false), errors);
+    await canvas.focus();
     await page.keyboard.press('r');
+    await waitFor('upright OLED', () => readOled(page, canvas), errors);
+    await canvas.scrollIntoViewIfNeeded();
+    const beforeScroll = await page.evaluate(() => scrollY);
     await page.mouse.move(x + 560 * scale, y + 258 * scale);
     await page.mouse.wheel(0, -60);
-    await waitFor('page scrolling outside the wheel', () => page.evaluate(top => scrollY < top, scroll), errors);
+    await waitFor('page scrolling outside the wheel', () => page.evaluate(top => scrollY < top, beforeScroll), errors);
 }
 
 function observeErrors(page, errors) {

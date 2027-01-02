@@ -1348,7 +1348,7 @@ mod tests {
         let preferences = ui.settings_bytes();
         ui.input(Event::Rotate(i32::MAX));
         ui.input(Event::Select);
-        ui.input(Event::Rotate(6));
+        ui.input(Event::Rotate(EQUALIZER_SETTING as i32));
         assert_eq!((ui.page, ui.setting), (Page::Settings, EQUALIZER_SETTING));
         let mut settings = Framebuffer::default();
         ui.render(&mut settings);
