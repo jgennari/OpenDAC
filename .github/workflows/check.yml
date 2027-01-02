@@ -180,7 +180,8 @@ jobs:
         run: |
           cargo test --offline --locked --release -p opendac-sim \
             --test dual_core --test audible --test lifecycle -- --ignored --skip linked_irq_pause_back_and_same_boot_restart
-          cargo test --offline --locked --release -p opendac-sim --lib -- --ignored linked_crash linked_music_usb_file linked_failed_retirement linked_tools_overlay
+          cargo test --offline --locked --release -p opendac-sim --lib -- --ignored linked_crash linked_music_usb_file linked_failed_retirement linked_tools_overlay \
+            linked_internal_playback_screen_replacement linked_music_preserves_sysram0_candidate linked_paired_image_formats_and_corruption
           cargo test --offline --locked --release -p opendac-sim --lib \
             nano::dual_tests::linked_core_b_serves_requests_and_publishes_pcm -- --ignored --exact
 

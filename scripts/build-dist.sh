@@ -349,7 +349,8 @@ verify_player() {
 
     export NANO_RX="$staged_elf"
     run_check player-linked-replay bash -euo pipefail -c '
-        cargo test --offline --locked --release -p opendac-sim --lib -- --ignored linked_crash linked_music_usb_file linked_failed_retirement linked_tools_overlay
+        cargo test --offline --locked --release -p opendac-sim --lib -- --ignored linked_crash linked_music_usb_file linked_failed_retirement linked_tools_overlay \
+            linked_internal_playback_screen_replacement linked_music_preserves_sysram0_candidate linked_paired_image_formats_and_corruption
         cargo test --offline --locked --release -p opendac-sim --bin opendac-sim firmware_ui::wheel -- --ignored
         cargo test --offline --locked --release -p opendac-sim \
             --test dual_core --test audible --test nano --test nano_endurance --test peq_matrix --test lifecycle --test standby --test display_timeout -- \
