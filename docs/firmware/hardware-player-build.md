@@ -1,6 +1,6 @@
 # Hardware IRQ player build
 
-The split Cortex-M3 IRQ player pairs 224 KiB of resident Core A RX with a companion containing up to 56 KiB of Core B code and a 40 KiB Core A RX extension. The release `.bin` is a single two-module slot shared by Echo Nano HW 1.0.0 and Virtual Nano. [Build map](../build-map.md)
+The split Cortex-M3 IRQ player pairs 224 KiB of resident Core A RX with a companion containing up to 48 KiB of Core B code and a 48 KiB Core A RX extension. The release `.bin` is a single two-module slot shared by Echo Nano HW 1.0.0 and Virtual Nano. [Build map](../build-map.md)
 
 From the repository root, use Rust 1.96.0, the `thumbv7m-none-eabi` target, a C++ cross-compiler with a compatible archiver for MP3, and cached Cargo dependencies. Set `CARGO_TARGET_DIR` to choose a different output directory.
 
@@ -50,7 +50,7 @@ See the [earlier hardware player checks](../history/native-player-checks.md) for
 
 ## Core B RAM
 
-Core A loads 224 KiB of RX at `[0x03050000, 0x03088000)` in SYSRAM1, with the high proof page at `0x03087000`. The Loader copies the 96 KiB companion to `0x03024000..0x0303c000`. Reset checks its checksum before running foreground code and requests the stock Loader on a mismatch. CAL source remains at `0x03024000`, the Core A extension begins at `0x03032000`, and the mount catalog uses `0x0103f000..0x0105f000` in HIGHRAM1.
+Core A loads 224 KiB of RX at `[0x03050000, 0x03088000)` in SYSRAM1, with the high proof page at `0x03087000`. The Loader copies the 96 KiB companion to `0x03024000..0x0303c000`. Reset checks its checksum before running foreground code and requests the stock Loader on a mismatch. CAL source remains at `0x03024000`, the Core A extension begins at `0x03030000`, and the mount catalog uses `0x0103f000..0x0105f000` in HIGHRAM1.
 
 At playback startup, Core A stages the decoder for execution at `0x01028000` in HIGHRAM1 while CAL is held in reset. It checks the full execution copy before releasing CAL, including when it reuses a retained copy. The CAL vectors, stack, mailbox and writable decoder state use a separate HIGHRAM0 reservation. [Decoder layout and handoff](../development/split-board.md)
 

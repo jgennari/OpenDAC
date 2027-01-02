@@ -1,6 +1,6 @@
 # Echo Nano memory map
 
-The split player has 224 KiB of resident Core A RX and a 40 KiB Core A extension. Core B has a 56 KiB slot in the companion module. The chip has 1 MiB of SRAM across five banks. One KiB is 1,024 bytes.
+The split player has 224 KiB of resident Core A RX and a 48 KiB Core A extension. Core B has a 48 KiB slot in the companion module. The chip has 1 MiB of SRAM across five banks. One KiB is 1,024 bytes.
 
 The [physical trial](../development/rx224.md) verified startup, decoding, playback and Loader return on one unloaded HW 1.0.0 Nano. Battery cold boot and recovery from an actual early crash remain open.
 
@@ -39,8 +39,8 @@ Bank sizes follow [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNan
 | `0x03019400` | 32 | Remaining native playback arena, including source input |
 | `0x03021400` | 2 | FAT filesystem buffers |
 | `0x03021c00` | 9 | Codec page tail and separation before the companion |
-| `0x03024000` | 56 | CAL source and padding within the companion |
-| `0x03032000` | 40 | Core A RX extension |
+| `0x03024000` | 48 | CAL source and padding within the companion |
+| `0x03030000` | 48 | Core A RX extension |
 | `0x0303c000` | 72 | Gap including the relocated Loader during boot |
 | `0x0304e000` | 8 | Core A foreground state after handoff |
 
@@ -49,7 +49,7 @@ Core A keeps the CAL source at its load address.
 
 Count shared space once. After the boot test clears scratch, card and media state occupy its base. The last 4 KiB accommodates listing data and a 32-byte diagnostic marker. The IRQ player puts DMA buffers in the combined 69 KiB playback arena. USB File and USB DAC share a 32 KiB overlay at its start after retirement. Core B shares its own 37 KiB decoder workspace between FLAC and MP3. See the [buffer lifetimes and handoff tests](../development/057-lifetimes.md).
 
-The [20 KiB reservation and 185 KiB gap](../development/057-memory.md#sysram0-ownership) retained their test patterns at simulator checkpoints. That measurement predates the catalog. The gap now comprises the 9, 56, 40, 72 and 8 KiB rows above. The [saved Loader replay](../development/cap-loader.md) tested a second module in the catalog reservation before the application took ownership. The [Core B experiment](../development/057-coreb.md) shortened the copy by 5,360 bytes on the sprint baseline but failed the layout verifier. The split player copies only the decoder.
+The [20 KiB reservation and 185 KiB gap](../development/057-memory.md#sysram0-ownership) retained their test patterns at simulator checkpoints. That measurement predates the catalog. The gap now comprises the 9, 48, 48, 72 and 8 KiB rows above. The [saved Loader replay](../development/cap-loader.md) tested a second module in the catalog reservation before the application took ownership. The [Core B experiment](../development/057-coreb.md) shortened the copy by 5,360 bytes on the sprint baseline but failed the layout verifier. The split player copies only the decoder.
 
 ## Executable ranges
 
@@ -58,9 +58,9 @@ The [20 KiB reservation and 185 KiB gap](../development/057-memory.md#sysram0-ow
 | `0x03050000..0x03087000` | 220 | Core A vectors, instructions, constants, exception index and growth room |
 | `0x03087000..0x03088000` | 4 | Fixed startup proof |
 | `0x03088000..0x03090000` | 32 | Loader margin |
-| `0x03032000..0x0303c000` | 40 | Validated Core A extension |
-| `0x01028000..0x01036000` | 56 | Core B decoder budget |
-| `0x01036000..0x0103f000` | 36 | Gap before the mount catalog |
+| `0x03030000..0x0303c000` | 48 | Validated Core A extension |
+| `0x01028000..0x01034000` | 48 | Core B decoder budget |
+| `0x01034000..0x0103f000` | 44 | Gap before the mount catalog |
 | `0x0103f000..0x0105f000` | 128 | Mount catalog |
 | `0x0105f000..0x01060000` | 4 | Upper guard |
 

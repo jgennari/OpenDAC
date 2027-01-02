@@ -12,9 +12,9 @@ fn bounds() -> Bounds {
         start: START,
         end: END,
         cal_source: 0x0302_4000,
-        cal_limit: 0x0303_2000,
+        cal_limit: 0x0303_0000,
         cal_base: 0x0102_8000,
-        cal_end: 0x0103_6000,
+        cal_end: 0x0103_4000,
     }
 }
 
@@ -125,7 +125,8 @@ fn refuses_invalid_bounds_before_any_sram_access() {
             ..bounds()
         },
         Bounds {
-            cal_limit: 0x0303_2004,
+            cal_limit: 0x0303_0004,
+            cal_end: 0x0103_4004,
             ..bounds()
         },
     ] {
@@ -169,7 +170,7 @@ fn rejects_and_restores_aliases_including_cal_and_upper_guard() {
         0x0102_8000,
         0x0100_3000,
         0x0302_4000,
-        0x0303_2000,
+        0x0303_0000,
     ] {
         let mut model = Model {
             alias: Some((START, other)),
@@ -206,7 +207,7 @@ fn refuses_failed_marker_or_restore_readback() {
 
 #[test]
 fn failed_alias_restore_leaves_companion_word_corrupt() {
-    let companion = 0x0303_2000;
+    let companion = 0x0303_0000;
     let mut model = Model {
         alias: Some((START, companion)),
         drop_store: Some(2),

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Rebalanced the Nano player’s executable banks to free resident space for future playback work. Virtual Nano continues to load earlier player images.
+
 ## v1.0.1
 
 - Fresh OpenDAC installations start with the wheel on the right and buttons below. Existing preferences keep the wheel on the left. To change sides, choose **Settings → Display → Wheel position** and click to confirm.

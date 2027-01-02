@@ -1,14 +1,15 @@
 //! Reversible address-line checks for the Nano extension image's runtime arena.
 
+use opendac::nano_layout::{
+    CAL_RETAINED_BASE as COMPANION_START, CAL_RX_BASE as CAL_EXEC_START, COMPANION_END,
+    CORE_A_EXTENSION_BASE as CAL_SOURCE_LIMIT,
+};
+
 use crate::core_start::{Handoff, ReadRegisters, Refusal};
 
 const PAGE: u32 = 0x1000;
 const HIGH_START: u32 = crate::memory::HIGHRAM0.start;
 const HIGH_END: u32 = crate::memory::HIGHRAM1.end;
-const COMPANION_START: u32 = 0x0302_4000;
-const COMPANION_END: u32 = 0x0303_c000;
-const CAL_SOURCE_LIMIT: u32 = 0x0303_2000;
-const CAL_EXEC_START: u32 = 0x0102_8000;
 pub const START: u32 = 0x0103_f000;
 pub const END: u32 = 0x0105_f000;
 const HIGH_PAGES: usize = ((HIGH_END - HIGH_START) / PAGE) as usize;

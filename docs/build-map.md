@@ -5,9 +5,9 @@ OpenDAC builds a single split Cortex-M3 IRQ player layout using `audio-engine-ou
 | RX payload | Size | Purpose |
 | --- | --- | --- |
 | Core A | 224 KiB (229,376 B) | Player, including the final 4 KiB boot proof page |
-| Core B | Up to 56 KiB (57,344 B) | Separately linked MP3 and FLAC decoder |
+| Core B | Up to 48 KiB (49,152 B) | Separately linked MP3 and FLAC decoder |
 
-The release uses one 11 MiB slot with resident Core A and a 96 KiB companion containing the decoder and 40 KiB Core A extension. [Release procedure](releases.md) · [Bench deployment](deploy.md)
+The release uses one 11 MiB slot with resident Core A and a 96 KiB companion containing the decoder and 48 KiB Core A extension. [Release procedure](releases.md) · [Bench deployment](deploy.md)
 
 Use `./scripts/player.sh build` to link, `path` to locate the ELF, `check` for memory, panic and linked simulator checks, and `bench-check` for private candidate and Loader checks. All four commands use the split layout. `--split` is a compatibility alias, and the opt-in `--bench-gain` image also uses the split layout. The standard player boots idle on codec IRQ route 2. Packaging, image validation, memory audits and release staging are implemented by `opendac-xtask`.
 

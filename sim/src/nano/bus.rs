@@ -9,7 +9,7 @@ use opendac::nano_layout::{
 use opendac::ui::Event;
 
 use super::image::{
-    COMPANION_BASE, EXTENSION_BASE, HIGH_CATALOG_BASE, LEGACY_CATALOG_BASE, LEGACY_RETENTION_BASE,
+    COMPANION_BASE, COMPANION_END, HIGH_CATALOG_BASE, LEGACY_CATALOG_BASE, LEGACY_RETENTION_BASE,
 };
 use super::{Bus, audio::Audio, dma::Dmac, emmc, sd::Sd, usb::Controller as UsbController};
 
@@ -479,8 +479,8 @@ impl Board {
 
     pub(super) fn load_extension(&mut self, bytes: &[u8]) {
         self.has_extension = true;
-        let start = (EXTENSION_BASE - RAM_BASE) as usize;
-        self.ram[start..start + bytes.len()].copy_from_slice(bytes);
+        let end = (COMPANION_END - RAM_BASE) as usize;
+        self.ram[end - bytes.len()..end].copy_from_slice(bytes);
     }
 
     pub(super) fn load_cal_module(&mut self, module: super::image::CalModule<'_>) {

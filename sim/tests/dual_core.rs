@@ -1691,13 +1691,15 @@ fn linked_separate_cal_module_layout() {
             .iter()
             .all(|&byte| byte == 0)
     );
-    use opendac::nano_layout::{CAL_RX_BASE, CATALOG_BYTES};
+    use opendac::nano_layout::{
+        CAL_RX_BASE, CATALOG_BYTES, CORE_A_EXTENSION_BASE, CORE_A_EXTENSION_BYTES,
+    };
     let symbol = |name| elf.symbols_named(name)[0].value;
     let load = 0x0302_4000;
     let size = module.len() as u32;
     let source = if let Some(extension) = extension {
-        let start = 0x0303_2000;
-        let bytes = 40 * 1024;
+        let start = CORE_A_EXTENSION_BASE;
+        let bytes = CORE_A_EXTENSION_BYTES;
         assert_eq!(
             (extension.addr, extension.size, extension.flags),
             (start, bytes, 6)

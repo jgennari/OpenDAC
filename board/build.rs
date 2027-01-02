@@ -37,6 +37,7 @@ fn main() {
                 layout::PLAYER_DIAGNOSTIC_MARKER_BYTES,
             ),
             ("LAYOUT_CAL_RX_BASE", layout::CAL_RX_BASE),
+            ("LAYOUT_CAL_RX_BYTES", layout::CAL_RETAINED_BYTES),
             ("LAYOUT_COMPANION_BASE", layout::COMPANION_BASE),
             ("LAYOUT_COMPANION_END", layout::COMPANION_END),
             (

@@ -3,6 +3,7 @@ __cal_module_load = LAYOUT_COMPANION_BASE;
 __companion_end = LAYOUT_COMPANION_END;
 ASSERT(__cal_module_load == __cal_rx_source
     && __cal_module_bytes >= 8 && (__cal_module_bytes & 3) == 0
+    && __cal_module_bytes <= LAYOUT_CAL_RX_BYTES
     && __cal_rx_limit <= LAYOUT_CORE_A_EXTENSION_BASE
     && __flac_end + LAYOUT_PAGE <= __cal_module_load
     && ADDR(.core_a_extension) + SIZEOF(.core_a_extension) == __companion_end

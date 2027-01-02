@@ -28,6 +28,15 @@ SECTIONS {
         *(.text._ZN6player5media9equalizer7Library7poll_on*
           .text._ZN6player5media9equalizer*11peq_service*
           .text._ZN6player5media9equalizer*14peq_store_step*)
+        /* Cold PEQ preset storage and wire format. All callers run after
+           companion validation. Keep audio service and storage ownership
+           transitions in their existing sections. */
+        *(.text._ZN13opendac_board11preferences3peq11checked_lba*
+          .text._ZN13opendac_board11preferences3peq13read_manifest*
+          .text._ZN13opendac_board11preferences3peq14Store*
+          .text._ZN13opendac_board11preferences3peq4read*
+          .text._ZN13opendac_board11preferences3peq5write*
+          .text._ZN13opendac_board11preferences3peq4wire*)
         __core_a_extension_used_end = ABSOLUTE(.);
         . = ORIGIN(EXTENSION) + LENGTH(EXTENSION);
     } > EXTENSION :extension =0

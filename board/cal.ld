@@ -2,7 +2,7 @@
 ENTRY(worker_entry)
 EXTERN(opendac_decode_core_reset opendac_decode_core_fault opendac_decode_core_fault_park)
 MEMORY {
-    CAL_RX (rx) : ORIGIN = LAYOUT_CAL_RX_BASE, LENGTH = LAYOUT_CATALOG_BASE - LAYOUT_CAL_RX_BASE
+    CAL_RX (rx) : ORIGIN = LAYOUT_CAL_RX_BASE, LENGTH = LAYOUT_CAL_RX_BYTES
 }
 PHDRS {
     image PT_LOAD FLAGS(5);

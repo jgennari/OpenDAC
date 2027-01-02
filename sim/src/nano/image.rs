@@ -1,10 +1,10 @@
 //! Decode the Nano firmware image formats used by the emulator.
 
 use opendac::nano_layout::{
-    CAL_RETAINED_BYTES, CAL_RX_BASE, CATALOG_BYTES, CORE_A_EXTENSION_BYTES, FOREGROUND_BYTES,
-    FOREGROUND_END, FOREGROUND_START, RX_BASE as BASE, RX_BYTES, SLOT_BYTES as SLOT,
-    SLOT_CODE_OFFSET as CODE, SLOT_HEADER_BYTES as HEADER, SLOT_LABEL, STACK_TOP as STACK,
-    VECTORS_BYTES, compatibility,
+    CAL_RETAINED_BYTES, CAL_RX_BASE, CATALOG_BYTES, CORE_A_EXTENSION_BASE as EXTENSION_BASE,
+    CORE_A_EXTENSION_BYTES, FOREGROUND_BYTES, FOREGROUND_END, FOREGROUND_START, RX_BASE as BASE,
+    RX_BYTES, SLOT_BYTES as SLOT, SLOT_CODE_OFFSET as CODE, SLOT_HEADER_BYTES as HEADER,
+    SLOT_LABEL, STACK_TOP as STACK, VECTORS_BYTES, compatibility,
 };
 
 const VECTORS: usize = VECTORS_BYTES as usize;
@@ -17,7 +17,6 @@ pub(super) const LEGACY_CATALOG_BASE: u32 = 0x0302_4000;
 pub(super) const LEGACY_RETENTION_BASE: u32 = LEGACY_CATALOG_BASE + CATALOG_BYTES;
 pub(super) use opendac::nano_layout::{
     CATALOG_BASE as HIGH_CATALOG_BASE, COMPANION_BASE, COMPANION_END,
-    CORE_A_EXTENSION_BASE as EXTENSION_BASE,
 };
 const CAL_SLOT_BYTES: usize = CAL_RETAINED_BYTES as usize;
 const EXTENSION_BYTES: usize = CORE_A_EXTENSION_BYTES as usize;
@@ -216,6 +215,9 @@ fn candidate(data: &[u8]) -> Result<Image<'_>, String> {
 }
 
 fn with_companion<'a>(rx: &'a [u8], companion: &'a [u8]) -> Image<'a> {
+    // Slots and ODP1 describe a single contiguous load, without a CAL boundary.
+    // Splitting at the current boundary still loads every v1.0.x byte at its
+    // original address. The guest uses its own symbols for the actual CAL copy.
     let (cal, extension) = if companion.len() == COMPANION_BYTES {
         let (cal, extension) = companion.split_at(CAL_SLOT_BYTES);
         (cal, Some(extension))
@@ -274,6 +276,11 @@ fn elf(data: &[u8]) -> Result<Image<'_>, String> {
         let dest = match addr {
             BASE => &mut load,
             EXTENSION_BASE if size == EXTENSION_BYTES => &mut extension,
+            compatibility::SPLIT_V1_0_EXTENSION_BASE
+                if size == compatibility::SPLIT_V1_0_EXTENSION_BYTES as usize =>
+            {
+                &mut extension
+            }
             _ => return Err("invalid ELF RX load address or size".into()),
         };
         let align = word(ph, 28)? as usize;
@@ -334,8 +341,8 @@ fn elf(data: &[u8]) -> Result<Image<'_>, String> {
         if flags & 2 != 0 {
             let addr = word(sh, 12)?;
             let (base, offset, load) = match extension {
-                Some((offset, load)) if (EXTENSION_BASE..COMPANION_END).contains(&addr) => {
-                    (EXTENSION_BASE, offset, load)
+                Some((offset, load)) if (extension_base(load)..COMPANION_END).contains(&addr) => {
+                    (extension_base(load), offset, load)
                 }
                 _ => (BASE, offset, payload),
             };
@@ -352,6 +359,10 @@ fn elf(data: &[u8]) -> Result<Image<'_>, String> {
         }
     }
     elf_metadata(data, (offset, payload), extension, sections, shstr)
+}
+
+fn extension_base(extension: &[u8]) -> u32 {
+    COMPANION_END - extension.len() as u32
 }
 
 fn section_data<'a>(data: &'a [u8], sh: &[u8]) -> Result<&'a [u8], String> {
@@ -411,7 +422,7 @@ fn elf_metadata<'a>(
                     if named_extension
                         || word(sh, 4)? != 1
                         || word(sh, 8)? != 6
-                        || word(sh, 12)? != EXTENSION_BASE
+                        || word(sh, 12)? != extension_base(ext)
                         || word(sh, 16)? as usize != offset
                         || word(sh, 20)? as usize != ext.len()
                     {
@@ -517,8 +528,8 @@ fn elf_metadata<'a>(
     } else {
         BASE
     };
-    let (load_base, retained_base, retained_end, min_size) = if extension.is_some() {
-        (COMPANION_BASE, COMPANION_BASE, EXTENSION_BASE, 8)
+    let (load_base, retained_base, retained_end, min_size) = if let Some(extension) = extension {
+        (COMPANION_BASE, COMPANION_BASE, extension_base(extension), 8)
     } else {
         (LEGACY_CATALOG_BASE, LEGACY_RETENTION_BASE, retention_end, 4)
     };
@@ -551,10 +562,11 @@ fn elf_metadata<'a>(
         {
             return Err("invalid paired ELF memory ownership".into());
         }
+        let base = extension_base(extension);
         let used = extension_used_end
-            .filter(|end| (EXTENSION_BASE + 1..=COMPANION_END).contains(end))
+            .filter(|end| (base + 1..=COMPANION_END).contains(end))
             .ok_or("invalid Core A extension usage")?;
-        if extension[(used - EXTENSION_BASE) as usize..]
+        if extension[(used - base) as usize..]
             .iter()
             .any(|&byte| byte != 0)
         {
@@ -568,7 +580,8 @@ fn elf_metadata<'a>(
             + VECTORS;
         let expected = word(rx, checksum_offset)?;
         let mut hash = checksum_words(0x811c_9dc5, cal);
-        for _ in 0..(CAL_SLOT_BYTES - cal.len()) / 4 {
+        let padding = (retained_end - limit) as usize;
+        for _ in 0..padding / 4 {
             hash = hash.wrapping_mul(0x0100_0193);
         }
         if !checksum_offset.is_multiple_of(4) || checksum_words(hash, extension) != expected {
@@ -915,24 +928,27 @@ mod tests {
     fn paired_slot_keeps_catalog_clear_and_loads_the_companion_in_place() {
         use opendac_thumb::Bus;
 
-        let mut companion = vec![0; COMPANION_BYTES];
-        companion[..COMPANION.len()].copy_from_slice(&COMPANION);
-        companion[CAL_SLOT_BYTES..CAL_SLOT_BYTES + 4].copy_from_slice(&[1, 0x20, 0x70, 0x47]);
-        let (data, _, _) = split_slot(&companion);
-        let mut nano = crate::nano::Nano::load(&data).unwrap();
-        let (handoff, cal, run) = nano.cal_module_ram().unwrap();
-        assert!(handoff.is_empty());
-        assert_eq!(cal, &companion[..CAL_SLOT_BYTES]);
-        assert!(run.iter().all(|&byte| byte == 0));
-        assert!(nano.catalog_ram().iter().all(|&byte| byte == 0));
-        assert_eq!(nano.board.fetch16(EXTENSION_BASE).unwrap(), 0x2001);
-        assert_eq!(nano.board.fetch16(EXTENSION_BASE + 2).unwrap(), 0x4770);
-        nano.board.write(HIGH_CATALOG_BASE, 4, 0xaabb_ccdd).unwrap();
-        assert_eq!(&nano.catalog_ram()[..4], &[0xdd, 0xcc, 0xbb, 0xaa]);
-        assert_eq!(
-            &nano.cal_module_ram().unwrap().1[..COMPANION.len()],
-            &COMPANION
-        );
+        for base in [EXTENSION_BASE, compatibility::SPLIT_V1_0_EXTENSION_BASE] {
+            let mut companion = vec![0; COMPANION_BYTES];
+            companion[..COMPANION.len()].copy_from_slice(&COMPANION);
+            let entry = (base - COMPANION_BASE) as usize;
+            companion[entry..entry + 4].copy_from_slice(&[1, 0x20, 0x70, 0x47]);
+            let (data, _, _) = split_slot(&companion);
+            let mut nano = crate::nano::Nano::load(&data).unwrap();
+            let (handoff, cal, run) = nano.cal_module_ram().unwrap();
+            assert!(handoff.is_empty());
+            assert_eq!(cal, &companion[..CAL_SLOT_BYTES]);
+            assert!(run.iter().all(|&byte| byte == 0));
+            assert!(nano.catalog_ram().iter().all(|&byte| byte == 0));
+            assert_eq!(nano.board.fetch16(base).unwrap(), 0x2001);
+            assert_eq!(nano.board.fetch16(base + 2).unwrap(), 0x4770);
+            nano.board.write(HIGH_CATALOG_BASE, 4, 0xaabb_ccdd).unwrap();
+            assert_eq!(&nano.catalog_ram()[..4], &[0xdd, 0xcc, 0xbb, 0xaa]);
+            assert_eq!(
+                &nano.cal_module_ram().unwrap().1[..COMPANION.len()],
+                &COMPANION
+            );
+        }
     }
 
     #[test]

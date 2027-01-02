@@ -13,10 +13,11 @@ private packaging directory.
 Module 0 retains the unified player's 224 KiB RX segment at `0x03050000`.
 Its empty data descriptor still points to the player vectors, which the
 Loader uses at handoff. Module 1 copies the companion from directly after
-player RX at slot offset `0x038400` to `0x03024000`. The copy is exactly 96 KiB. CAL is zero-padded to 56 KiB and the second
-40 KiB contains the linked `.core_a_extension` segment, zero-padded to its
-limit. Resident Reset checks these bytes before entering the foreground. The other module 1 descriptors are
-zero. The section spans both payloads and the header mirror begins at the
+player RX at slot offset `0x038400` to `0x03024000`. The copy is exactly
+96 KiB. CAL is zero-padded to 48 KiB. The linked `.core_a_extension`
+segment begins at `0x03030000` and is zero-padded to 48 KiB. Resident Reset
+checks these bytes before entering the foreground. The other module 1
+descriptors are zero. The section spans both payloads and the header mirror begins at the
 next 16 KiB boundary at or after the end of the section.
 
 `nano::verify(candidate, raw_elf, profile)` compares the entire candidate
@@ -25,6 +26,26 @@ payloads, descriptor sources and destinations, the section length, the
 mirror, and all padding including bytes after the mirror. A split slot
 requires its matching split ELF. A unified ELF continues to use the
 one-module format.
+
+## v1.1.0 bank balance
+
+The pinned macOS build with Rust 1.96.0 and LLVM 22.1.2 moved PEQ preset
+storage and wire-format code into the validated Core A extension. The
+linker keeps the storage ownership transitions and audio service in their
+existing sections.
+
+| ELF measurement | 56/40 KiB baseline | 48/48 KiB split | With PEQ storage move |
+| --- | ---: | ---: | ---: |
+| Low RX free above the 4,096 B reserve | 944 B | 944 B | 6,912 B |
+| Extension used | 38,960 B | 38,960 B | 44,932 B |
+| Extension free | 2,000 B | 10,192 B | 4,220 B |
+| CAL used | 45,128 B | 45,128 B | 45,128 B |
+| Foreground arena free | 864 B | 864 B | 864 B |
+
+The move gained 5,968 B of resident headroom. The 11 MiB slot format and
+96 KiB companion delivery stay compatible with v1.0.x images. Virtual Nano
+uses the extension load address for linked ELFs and loads the same
+contiguous companion range for both slot formats.
 
 ## Exact offline Loader replay
 

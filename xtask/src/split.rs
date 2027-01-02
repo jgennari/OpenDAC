@@ -333,7 +333,7 @@ mod tests {
     use super::*;
     #[test]
     fn retained_region_limits() {
-        assert_eq!((RETAINED, CAPACITY), (0x0302_4000, 56 * 1024));
+        assert_eq!((RETAINED, CAPACITY), (0x0302_4000, 48 * 1024));
         for len in [0, 1, CAPACITY - 1, CAPACITY + 4, u32::MAX] {
             assert!(bounds(len).is_err());
         }
