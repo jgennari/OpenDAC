@@ -127,7 +127,7 @@ pub fn standby_with<R: Registers>(io: &mut R) -> bool {
     Bus(io).write(crate::oled::ADDRESS, &[0, 0xae]).is_ok()
 }
 
-/// Refresh a frozen upright OLED mirror, rotated for the configured panel.
+/// Refresh a frozen upright OLED mirror in the physical panel orientation.
 /// Each step sends one byte and yields with SCL low or the bus released.
 /// A staged transfer appends a start-line command after its last packet.
 /// Call finish on every exit before releasing exclusive bus ownership.
@@ -137,6 +137,7 @@ pub struct Refresh {
     skip: u8,
     bank: bool,
     flip: bool,
+    right: bool,
     packet: usize,
     offset: usize,
     pub bytes: u32,
@@ -144,6 +145,21 @@ pub struct Refresh {
 
 #[cfg(feature = "player")]
 impl Refresh {
+    /// Select the board orientation. The stock A1/C8 setup needs reversed
+    /// software pixels for the original left wheel layout.
+    pub fn oriented(mut self, right: bool) -> Self {
+        self.right = right;
+        if right {
+            let changed = !self.skip & 15;
+            self.skip = !((changed & 1) << 3
+                | (changed & 2) << 1
+                | (changed & 4) >> 1
+                | (changed & 8) >> 3);
+            self.packet = 0;
+            self.skip_clean();
+        }
+        self
+    }
     /// Send only modified eight-row pages. Skip whole packets, never part of one.
     pub fn pages(changed: u8) -> Self {
         let mut refresh = Self {
@@ -207,7 +223,12 @@ impl Refresh {
             n => {
                 let mut value = 0;
                 for bit in 0..8 {
-                    value |= u8::from(frame.pixel(129 - n, 31 - (page * 8 + bit))) << bit;
+                    let (x, y) = if self.right {
+                        (n - 2, page * 8 + bit)
+                    } else {
+                        (129 - n, 31 - (page * 8 + bit))
+                    };
+                    value |= u8::from(frame.pixel(x, y)) << bit;
                 }
                 value
             }
@@ -420,6 +441,36 @@ mod tests {
         assert!(refresh.finish(&mut actual));
         assert_eq!(actual.packets, expected.packets[27..]);
         assert!(!actual.active);
+    }
+
+    #[cfg(feature = "player")]
+    #[test]
+    fn right_orientation_writes_upright_pixels_and_sparse_logical_page() {
+        let frame = Framebuffer::hello();
+        let mut expected = Mock::new();
+        assert!(show_with(&mut expected, &frame));
+        let mut actual = Mock::new();
+        assert!(show_with(&mut actual, &Framebuffer::default()));
+        actual.packets.clear();
+        let mut refresh = Refresh::default().oriented(true);
+        while !refresh.complete() {
+            assert!(refresh.step(&mut actual, &frame));
+        }
+        assert_eq!(actual.packets, expected.packets[27..]);
+
+        for logical_page in 0..4 {
+            let mut io = Mock::new();
+            assert!(show_with(&mut io, &Framebuffer::default()));
+            io.packets.clear();
+            let mut sparse = Refresh::pages(1 << logical_page).oriented(true);
+            while !sparse.complete() {
+                assert!(sparse.step(&mut io, &frame));
+            }
+            assert_eq!(
+                io.packets,
+                expected.packets[27 + 4 * logical_page..31 + 4 * logical_page]
+            );
+        }
     }
 
     #[cfg(feature = "player")]

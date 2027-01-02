@@ -40,7 +40,10 @@ impl WheelCapture {
                 menu.controls.rebase_turn(input);
             } else if let Some(event) = menu.controls.sample_turn(input) {
                 menu.hold.cancel();
-                menu.tools.input(event, menu.now_us);
+                menu.tools.input(
+                    opendac_board::controls::orient_event(event, menu.tools.ui.wheel_right()),
+                    menu.now_us,
+                );
                 menu.dirty = true;
             }
         }
@@ -231,9 +234,10 @@ impl DeviceMenu {
                         }
                     });
                     self.revision = self.revision.wrapping_add(1);
-                    panel = self
-                        .oled_healthy
-                        .then(|| Refresh::display(1, false, self.panel_bank));
+                    panel = self.oled_healthy.then(|| {
+                        Refresh::display(1, false, self.panel_bank)
+                            .oriented(self.menu.tools.ui.wheel_right())
+                    });
                     shown_preview = preview;
                 }
             } else if shown_preview != 0 || self.menu.dirty || now >= next_refresh {
@@ -433,11 +437,13 @@ impl DeviceMenu {
             self.revision = self.revision.wrapping_add(1);
             self.menu.dirty = false;
             // A preview may have interrupted a previous frame mid-page.
-            let pages = if interrupted {
+            let right = t.ui.wheel_right();
+            let pages = if interrupted || right != self.panel_right {
                 15
             } else {
                 self.frame.changed_pages(previous)
             };
+            self.panel_right = right;
             return (self.oled_healthy && pages != 0).then(|| {
                 Refresh::display(
                     pages,
@@ -447,6 +453,7 @@ impl DeviceMenu {
                         || tool.is_some() && t.ui.stage_live_frequency(),
                     self.panel_bank,
                 )
+                .oriented(t.ui.wheel_right())
             });
         }
         None

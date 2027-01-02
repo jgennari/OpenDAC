@@ -250,7 +250,10 @@ impl Menu {
                     return;
                 }
 
-                self.tools.input(event, self.now_us);
+                self.tools.input(
+                    opendac_board::controls::orient_event(event, self.tools.ui.wheel_right()),
+                    self.now_us,
+                );
 
                 self.dirty = true;
             }
@@ -320,7 +323,13 @@ impl Menu {
                     self.rocker_failures = 0;
                     self.next_rocker_us = now + 10_000;
                     if let Some(event) = self.ladder.sample(raw) {
-                        self.tools.input(event, now);
+                        self.tools.input(
+                            opendac_board::controls::orient_event(
+                                event,
+                                self.tools.ui.wheel_right(),
+                            ),
+                            now,
+                        );
                         self.dirty = true;
                     }
                 }
@@ -468,6 +477,7 @@ struct DeviceMenu {
     revision: u32,
     oled_healthy: bool,
     panel_bank: bool,
+    panel_right: bool,
     inputs: u32,
     loader_at_us: Option<u64>,
 
@@ -604,6 +614,7 @@ unsafe fn initialize() -> &'static mut DeviceMenu {
             revision: write 1,
             oled_healthy: write false,
             panel_bank: write false,
+            panel_right: write false,
             inputs: write 0,
             loader_at_us: write None,
             usb_switch_at_us: write None,
@@ -744,13 +755,21 @@ fn render_panel(
     } else {
         dev.menu.render(&mut dev.frame);
     }
-    let pages = dev.frame.changed_pages(&previous);
+    let right = dev.menu.tools.ui.wheel_right();
+    let pages = if right != dev.panel_right {
+        15
+    } else {
+        dev.frame.changed_pages(&previous)
+    };
     if pages == 0 {
         return None;
     }
     dev.revision = dev.revision.wrapping_add(1);
-    dev.oled_healthy
-        .then(|| Refresh::display(pages, dev.menu.tools.ui.stage_navigation(), dev.panel_bank))
+    dev.panel_right = right;
+    dev.oled_healthy.then(|| {
+        Refresh::display(pages, dev.menu.tools.ui.stage_navigation(), dev.panel_bank)
+            .oriented(dev.menu.tools.ui.wheel_right())
+    })
 }
 
 #[inline(never)]
@@ -758,8 +777,11 @@ fn update_panel(dev: &mut DeviceMenu, initial: bool) {
     if initial {
         if !dev.menu.skip_panel() {
             let mut panel_frame = dev.frame.clone();
-            panel_frame.rotate_180();
+            if !dev.menu.tools.ui.wheel_right() {
+                panel_frame.rotate_180();
+            }
             dev.oled_healthy = show_with(dev, &panel_frame);
+            dev.panel_right = dev.menu.tools.ui.wheel_right();
         }
     } else if let Some(mut refresh) = render_panel(dev, None) {
         let panel_frame = dev.frame.clone();

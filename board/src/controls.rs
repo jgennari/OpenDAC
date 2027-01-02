@@ -2,6 +2,20 @@
 
 use opendac::ui::Event;
 
+/// Normalize only board controls for a wheel mounted on the right. USB
+/// events already carry logical directions and never pass through here.
+pub fn orient_event(event: Event, wheel_right: bool) -> Event {
+    if !wheel_right {
+        return event;
+    }
+    match event {
+        Event::Rotate(steps) => Event::Rotate(steps.saturating_neg()),
+        Event::Previous => Event::Next,
+        Event::Next => Event::Previous,
+        _ => event,
+    }
+}
+
 /// Target interval for polling when GPIO edges are not captured.
 pub const POLL_INTERVAL_US: u64 = 400;
 
@@ -241,6 +255,27 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn board_orientation_changes_directions_only() {
+        for event in [
+            Event::Rotate(1),
+            Event::Rotate(-2),
+            Event::Previous,
+            Event::Next,
+            Event::Play,
+        ] {
+            assert_eq!(orient_event(event, false), event);
+        }
+        assert_eq!(orient_event(Event::Rotate(2), true), Event::Rotate(-2));
+        assert_eq!(orient_event(Event::Previous, true), Event::Next);
+        assert_eq!(orient_event(Event::Next, true), Event::Previous);
+        assert_eq!(orient_event(Event::Play, true), Event::Play);
+        assert_eq!(
+            orient_event(Event::Rotate(i32::MIN), true),
+            Event::Rotate(i32::MAX)
+        );
+    }
     use Event::*;
     use opendac::ui::Ui;
 
