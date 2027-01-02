@@ -44,7 +44,7 @@ SYSRAM1. A [split replay pass](split-slot.md#exact-offline-loader-replay)
 cannot exclude gap accesses, earlier boot activity or installed Loader
 differences.
 
-[CAP1 steps 2–3](cap-hardware.md#L26) executed 03044000–03050000 after
+[CAP1 steps 2–3](cap-hardware.md#digital-bench-check) executed 03044000–03050000 after
 handoff on one USB-powered Nano. Only the upper 16 KiB overlaps.
 The lower half and concurrent playback remain unproved.
 
@@ -52,7 +52,7 @@ The lower half and concurrent playback remain unproved.
 
 - Keep SIG1 stopped-only because it borrows the music ring. Preserve
   SYSRAM1 above RX given the [030880d0 read and stack](../firmware/memory-map.md#executable-ranges).
-- Second choice [HIGHRAM0 01010000–01020000](110-banks.md#L43).
+- Second choice [HIGHRAM0 01010000–01020000](110-banks.md#physical-ledger).
   Check Core A Thumb fetch via indirect call or veneer beyond BL reach,
   CAL contention, reset, clocks and aliases. Preserve [catalog page
   witnesses](../../board/src/library/highram.rs#L11) and [CAL staging

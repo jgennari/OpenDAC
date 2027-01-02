@@ -6,7 +6,10 @@ describe the **v1.0.1 starting point**. Stage 1 of the bank audit moves the
 internal boundary of the same 96 KiB companion. Later stages are proposals.
 The [simulator experiment](../../experiments/slot-overlay/README.md) runs
 separately. The v1.1.0 player boots two modules once and keeps its
-code resident. See [v1.2.0](120-dynamic.md) for the additional on-demand Signal Tools path.
+code resident. [Signal Tools](120-dynamic.md) borrows the inactive music
+ring. [Playback screens](130-playback.md#current-placement-and-recovery)
+use a separate, probed SYSRAM0 window while music runs. See the
+[Nano results](../verification/v130-nano.md) for measured limits.
 
 ## Decide where a change belongs
 
@@ -17,11 +20,12 @@ code resident. See [v1.2.0](120-dynamic.md) for the additional on-demand Signal 
 | Foreground after successful validation, including display, library mount and preset handling | Main RX or permanent extension | Match a bounded group in [player.ld](../../board/player.ld), inspect actual ELF placement after optimization |
 | FLAC, MP3 or live worker DSP | Core B | Charge the retained image and its execution copy. Check CAL stack, workspace and refill deadlines separately |
 | New foreground state or buffer | A named arena with an owner | Show lifetimes from boot to reset and all concurrent users. Stack, catalog, crash record and alignment are separate costs |
+| Settings or Equalizer drawing | Corresponding PLY1 renderer | Check the 10 KiB limit including descriptor, snapshot size, pixel parity and audio service gaps. State and input remain resident |
 | Optional operation available only while stopped, with a resident fallback | Candidate for a future executable overlay | Prototype independently and prove positive net savings before changing the player |
 
 A linker section is a placement decision. A runtime overlay needs a way to
 restore evicted bytes and exclusive ownership through the last return.
-Drawing another screen while audio plays cannot evict the decoder, EQ,
+Drawing another screen while audio plays cannot evict the decoder, EQ processing,
 input service or playback state. Keep gapless transitions independent of a
 fresh flash read. Do not repurpose the CAL source after first launch. The
 worker may be relaunched and restored from that copy.
@@ -89,6 +93,22 @@ hashes. Fill this table in the issue or a linked verification note.
 | Transition latency, minimum audio reserve and underruns | | | |
 | Simulator, digital Nano and measured analog results | | | |
 
+## Extending playback screens
+
+The paired images on the verified v1.3 build occupy 6,270 B for Settings
+and 8,080 B for Equalizer. That leaves 3,970 B and 2,160 B respectively
+inside the two separate image limits. Alignment and code generation can
+change those costs. Check the linked binaries after every edit. Both
+source slots are occupied. Adding a third screen requires a storage and
+staging decision even if its code would fit the execution window.
+
+Keep module inputs synchronous and self-contained. Never retain UI
+references or call a renderer from the audio service callback. Re-run
+[the linked screen tests](130-playback.md#playback-acceptance-on-the-rebalanced-link)
+alongside corrupted-cache rejection, internal playback and USB handoff.
+Inspect low RX and extension costs even for renderer-only changes.
+A new snapshot field can change the resident caller and its stack use.
+
 ## Proving a future overlay
 
 1. List simultaneous modes and transitions. Start with a cold foreground
@@ -102,8 +122,9 @@ hashes. Fill this table in the issue or a linked verification note.
    Inspect all references and fail the build on unresolved imports. Never
    keep a raw entry, borrowed data, vtable or queued callback after return.
 3. Prove the window on hardware before allocating it. The test interval
-   overlaps recorded stock state. The 32 KiB Loader margin, explicit
-   reservations, bank gaps and PMUSRAM have no new production owner.
+   overlaps recorded stock state. Keep the 32 KiB Loader margin, explicit
+   reservations, unqualified gaps and PMUSRAM out of the allocation
+   budget. The v1.3 window is dedicated to the two playback screens.
 4. Prove physical mapping with known bytes from an unchanged standard slot.
    Measure cold and warm reads, errors and release separately. Use an
    exclusive owner. Stop scheduling requests, retire callbacks and DMA,

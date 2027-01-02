@@ -7,6 +7,14 @@ Preserve the complete trusted installation and both rollback slots.
 Follow [deployment](../deploy.md) and [recovery](../recovery.md).
 No experimental fixture is an installation image.
 
+## Current status
+
+The [Nano qualification record](../verification/v130-nano.md) covers
+the verified v1.3 build, physical SD and internal swaps and rollback.
+Use [current placement](#current-placement-and-recovery) for planning.
+The dated experiments below retain intermediate results, including
+superseded placement and first-link costs.
+
 ## Acceptance
 
 Open Settings while a song plays, change wheel position, exit and reopen

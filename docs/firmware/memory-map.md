@@ -41,13 +41,22 @@ Bank sizes follow [RKNanoD TRM, Table 12-1](https://rockchip.fr/Rockchip%20RKNan
 | `0x03021c00` | 9 | Codec page tail and separation before the companion |
 | `0x03024000` | 48 | CAL source and padding within the companion |
 | `0x03030000` | 48 | Core A RX extension |
-| `0x0303c000` | 72 | Gap including the relocated Loader during boot |
+| `0x0303c000` | 16 | Gap above the companion, unallocated |
+| `0x03040000` | 12 | One active playback renderer after the idle probe |
+| `0x03043000` | 10 | Settings source data |
+| `0x03045800` | 10 | Equalizer source data |
+| `0x03048000` | 24 | Gap including the relocated Loader during boot |
 | `0x0304e000` | 8 | Core A foreground state after handoff |
 
 The relocated Loader uses part of the gap and foreground regions during boot.
 The [v1.3 playback candidate](../development/130-playback.md#current-placement-and-recovery)
 probes 32 KiB within that gap after handoff. Keep those bytes out of the
-general allocation budget. Their only proposed owner is the screen loader.
+general allocation budget. The screen loader keeps this area across normal transport
+changes. The image size limit is 10 KiB including the header.
+The [Nano trial](../verification/v130-nano.md) exercised both renderers
+during SD and internal playback. The measured growth above the 4 KiB
+reserve is 8,124 B in main RX, with 5,096 B free in the extension and
+832 B of foreground state available. Count each budget separately.
 
 Core A keeps the CAL source at its load address.
 
