@@ -6,6 +6,7 @@ use opendac::nano_layout::{
     RX_BYTES, SLOT_BYTES as SLOT, SLOT_CODE_OFFSET as CODE, SLOT_HEADER_BYTES as HEADER,
     SLOT_LABEL, STACK_TOP as STACK, VECTORS_BYTES, compatibility,
 };
+use opendac::signal_store::{self, BYTES as SIGNAL_BYTES, OFFSET as SIGNAL_OFFSET};
 
 const VECTORS: usize = VECTORS_BYTES as usize;
 const MAX_RX: usize = RX_BYTES as usize;
@@ -27,8 +28,39 @@ pub(super) struct Image<'a> {
     pub rx: &'a [u8],
     pub extension: Option<&'a [u8]>,
     pub cal: Option<CalModule<'a>>,
+    pub signals: Option<SignalStore<'a>>,
     #[cfg_attr(not(test), allow(dead_code))]
     pub foreground_used: Option<u32>,
+}
+
+pub(super) struct SignalStore<'a> {
+    pub header: &'a [u8; HEADER],
+    pub bytes: &'a [u8; SIGNAL_BYTES],
+}
+
+fn signals<'a>(
+    rx: &[u8],
+    header: Option<&'a [u8]>,
+    bytes: Option<&'a [u8]>,
+) -> Result<Option<SignalStore<'a>>, String> {
+    match (header, bytes) {
+        (Some(header), Some(bytes)) => {
+            let header: &[u8; HEADER] = header
+                .try_into()
+                .map_err(|_| "invalid signal header size")?;
+            let bytes: &[u8; SIGNAL_BYTES] =
+                bytes.try_into().map_err(|_| "invalid signal store size")?;
+            if !signal_store::validate(rx, bytes)? {
+                return Err("ELF signal sections have no resident descriptor".into());
+            }
+            Ok(Some(SignalStore { header, bytes }))
+        }
+        (None, None) => {
+            signal_store::validate(rx, &[0; SIGNAL_BYTES])?;
+            Ok(None)
+        }
+        _ => Err("incomplete ELF signal store sections".into()),
+    }
 }
 
 pub(super) struct CalModule<'a> {
@@ -41,6 +73,7 @@ pub(super) fn decode(data: &[u8]) -> Result<Image<'_>, String> {
     if data.starts_with(opendac::player_image::MAGIC) {
         let (rx, companion) = opendac::player_image::decode(data)?;
         vectors(rx, MAX_RX)?;
+        signals(rx, None, None)?;
         return Ok(with_companion(rx, companion));
     }
     if data.starts_with(ELF_MAGIC) {
@@ -55,6 +88,7 @@ pub(super) fn decode(data: &[u8]) -> Result<Image<'_>, String> {
     vectors(data, MAX_RX)?;
     Ok(Image {
         rx: data,
+        signals: signals(data, None, None)?,
         extension: None,
         cal: None,
         foreground_used: None,
@@ -203,15 +237,28 @@ fn candidate(data: &[u8]) -> Result<Image<'_>, String> {
             prefix[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         }
     }
+    let (padding, store) = data.split_at(SIGNAL_OFFSET);
+    let (store, tail) = store.split_at(SIGNAL_BYTES);
     if data[..CODE] != prefix
         || data[mirror..mirror + HEADER] != prefix[..HEADER]
         || data[CODE + size..rx_end].iter().any(|&byte| byte != 0)
         || data[end..mirror].iter().any(|&byte| byte != 0)
-        || data[mirror + HEADER..].iter().any(|&byte| byte != 0)
+        || padding[mirror + HEADER..]
+            .iter()
+            .chain(tail)
+            .any(|&byte| byte != 0)
+        || (!player_slot && store.iter().any(|&byte| byte != 0))
     {
         return Err("noncanonical Nano slot layout".into());
     }
-    Ok(with_companion(payload, &data[rx_end..end]))
+    let mut image = with_companion(payload, &data[rx_end..end]);
+    if signal_store::validate(payload, store)? {
+        image.signals = Some(SignalStore {
+            header: data[..HEADER].try_into().unwrap(),
+            bytes: store.try_into().unwrap(),
+        });
+    }
+    Ok(image)
 }
 
 fn with_companion<'a>(rx: &'a [u8], companion: &'a [u8]) -> Image<'a> {
@@ -228,6 +275,7 @@ fn with_companion<'a>(rx: &'a [u8], companion: &'a [u8]) -> Image<'a> {
     // The linked ELF identifies the unpadded CAL length.
     Image {
         rx,
+        signals: None,
         extension,
         cal: (!cal.is_empty()).then_some(CalModule {
             size: cal.len(),
@@ -318,6 +366,7 @@ fn elf(data: &[u8]) -> Result<Image<'_>, String> {
         }
         return Ok(Image {
             rx: payload,
+            signals: signals(payload, None, None)?,
             extension: None,
             cal: None,
             foreground_used: None,
@@ -392,6 +441,8 @@ fn elf_metadata<'a>(
     let (rx_offset, rx) = resident;
     let mut bytes = None;
     let mut named_extension = false;
+    let mut signal_header = None;
+    let mut signal_bytes = None;
     if shstr != 0 {
         let sh = headers.clone().nth(shstr).unwrap();
         if word(sh, 4)? != 3 {
@@ -399,7 +450,28 @@ fn elf_metadata<'a>(
         }
         let names = section_data(data, sh)?;
         for sh in headers.clone().skip(1) {
-            match string_at(names, word(sh, 0)?)? {
+            let name = string_at(names, word(sh, 0)?)?;
+            match name {
+                b".sig_header" | b".sig_store" => {
+                    let section = if name == b".sig_header" {
+                        &mut signal_header
+                    } else {
+                        &mut signal_bytes
+                    };
+                    if section.is_some() || word(sh, 4)? != 1 || word(sh, 8)? & 2 != 0 {
+                        return Err("expected unique nonallocated signal PROGBITS sections".into());
+                    }
+                    let file = word(sh, 16)? as usize;
+                    let bytes = section_data(data, sh)?;
+                    let overlaps =
+                        |offset, size| file < offset + size && offset < file + bytes.len();
+                    if overlaps(rx_offset, rx.len())
+                        || extension.is_some_and(|(offset, ext)| overlaps(offset, ext.len()))
+                    {
+                        return Err("signal section overlaps an ELF RX load".into());
+                    }
+                    *section = Some(bytes);
+                }
                 b".cal_module" => {
                     if bytes.is_some() || word(sh, 4)? != 1 || word(sh, 8)? & 2 != 0 {
                         return Err("expected one nonallocated .cal_module PROGBITS section".into());
@@ -434,6 +506,8 @@ fn elf_metadata<'a>(
             }
         }
     }
+
+    let signals = signals(rx, signal_header, signal_bytes)?;
 
     let names: [&[u8]; 15] = [
         b"__cal_module_load",
@@ -513,6 +587,7 @@ fn elf_metadata<'a>(
     if extension.is_none() && bytes.is_none() && load.is_none() && size.is_none() {
         return Ok(Image {
             rx,
+            signals,
             extension: None,
             cal: None,
             foreground_used,
@@ -590,6 +665,7 @@ fn elf_metadata<'a>(
     }
     Ok(Image {
         rx,
+        signals,
         extension,
         cal: Some(CalModule { size, bytes }),
         foreground_used,
@@ -864,6 +940,142 @@ mod tests {
         (data, end, mirror)
     }
 
+    fn signal_fixture() -> ([u8; 24], Vec<u8>) {
+        let mut metadata = [0; 24];
+        metadata[..8].copy_from_slice(b"ODSIG120");
+        let mut bytes = vec![0; SIGNAL_BYTES];
+        for (index, checksum) in [0xf7b82943, 0x5e261581].into_iter().enumerate() {
+            let kind = index as u32 + 1;
+            let extent = &mut bytes[index * (SIGNAL_BYTES / 2)..];
+            for (word, value) in [u32::from_le_bytes(*b"SIG1"), 1, kind, 520, 33, 35, 4, 4]
+                .into_iter()
+                .enumerate()
+            {
+                put(extent, word * 4, value);
+            }
+            extent[519] = kind as u8;
+            put(&mut metadata, 8 + index * 8, 520);
+            put(&mut metadata, 12 + index * 8, checksum);
+        }
+        (metadata, bytes)
+    }
+
+    fn signal_elf(metadata: &[u8], header: &[u8], store: &[u8]) -> (Vec<u8>, usize, usize) {
+        let mut elf = executable();
+        elf.extend(metadata);
+        let rx_len = (elf.len() - 0x80) as u32;
+        put(&mut elf, 52 + 16, rx_len);
+        put(&mut elf, 52 + 20, rx_len);
+        let names = b"\0.shstrtab\0.sig_header\0.sig_store\0";
+        let names_offset = elf.len();
+        elf.extend(names);
+        let header_offset = elf.len();
+        elf.extend(header);
+        let store_offset = elf.len();
+        elf.extend(store);
+
+        let sections = elf.len();
+        put(&mut elf, 32, sections as u32);
+        put(&mut elf, 46, 4 << 16 | SHDR as u32);
+        elf[50] = 1;
+        elf.resize(sections + 4 * SHDR, 0);
+        for (index, (name, kind, offset, size)) in [
+            (1, 3, names_offset, names.len()),
+            (11, 1, header_offset, header.len()),
+            (23, 1, store_offset, store.len()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sh = &mut elf[sections + (index + 1) * SHDR..];
+            put(sh, 0, name);
+            put(sh, 4, kind);
+            put(sh, 16, offset as u32);
+            put(sh, 20, size as u32);
+        }
+        (elf, store_offset, sections + 3 * SHDR)
+    }
+
+    #[test]
+    fn signal_store_validates_and_backs_slot_and_elf() {
+        use crate::nano::{EmmcImage, Nano};
+
+        let (metadata, store) = signal_fixture();
+        let companion = vec![0; COMPANION_BYTES];
+        let (mut slot, _, _) = split_slot(&companion);
+        let marker = CODE + 0x500;
+        slot[marker..marker + metadata.len()].copy_from_slice(&metadata);
+        let seal = opendac::player_image::header(&slot[CODE..CODE + MAX_RX], &companion).unwrap();
+        let seal_offset = CODE + opendac::nano_layout::COMPANION_CHECKSUM_OFFSET as usize;
+        slot[seal_offset..seal_offset + 4].copy_from_slice(&seal[12..]);
+        slot[SIGNAL_OFFSET..SIGNAL_OFFSET + SIGNAL_BYTES].copy_from_slice(&store);
+        validate_release_slot(&slot).unwrap();
+
+        let header = &slot[..HEADER];
+        let (elf, store_offset, store_section) = signal_elf(&metadata, header, &store);
+        let mut missing_header = elf.clone();
+        put(&mut missing_header, store_section - SHDR, 0);
+        assert!(Nano::load(&missing_header).is_err());
+        let mut short_header = elf.clone();
+        put(&mut short_header, store_section - SHDR + 20, 511);
+        assert!(Nano::load(&short_header).is_err());
+
+        let check_card = |card: EmmcImage| {
+            assert_eq!(&card.read_sector(8192).unwrap()[..], header);
+            assert_eq!(card.read_sector(8193).unwrap(), [0; 512]);
+            assert_eq!(card.read_sector(12287).unwrap(), [0; 512]);
+            for (lba, sector) in (12288..).zip(store.chunks_exact(512)) {
+                assert_eq!(&card.read_sector(lba).unwrap()[..], sector);
+            }
+            assert_eq!(card.read_sector(12352).unwrap(), [0; 512]);
+            assert_eq!(&card.read_sector(471104).unwrap()[3..11], b"MSWIN4.1");
+        };
+        for bytes in [&slot, &elf] {
+            let mut nano = Nano::load(bytes).unwrap();
+            let mut card = nano.take_emmc().unwrap();
+            let mut damaged = card.read_sector(12320).unwrap();
+            damaged[0] ^= 1;
+            card.store(12320, damaged);
+            nano.attach_emmc(card);
+            assert_eq!(nano.take_emmc().unwrap().read_sector(12320), Some(damaged));
+
+            nano.attach_emmc_raw(EmmcImage::formatted_internal_sd());
+            assert_eq!(nano.take_emmc().unwrap().read_sector(8192), Some([0; 512]));
+            nano.attach_emmc(EmmcImage::formatted_internal_sd());
+            check_card(nano.take_emmc().unwrap());
+            check_card(Nano::load(bytes).unwrap().take_emmc().unwrap());
+        }
+
+        for offset in [
+            store_offset + 519,
+            store_offset + SIGNAL_BYTES - 1,
+            0x80 + 0x406,
+        ] {
+            let mut corrupt = elf.clone();
+            corrupt[offset] ^= 1;
+            assert!(Nano::load(&corrupt).is_err(), "ELF byte {offset:#x}");
+        }
+        for (field, value) in [(0, 11), (4, 8), (8, 2), (20, 512)] {
+            let mut corrupt = elf.clone();
+            put(&mut corrupt, store_section + field, value);
+            assert!(Nano::load(&corrupt).is_err(), "ELF section field {field}");
+        }
+        for offset in [
+            marker,
+            SIGNAL_OFFSET - 1,
+            SIGNAL_OFFSET + SIGNAL_BYTES,
+            SIGNAL_OFFSET + 519,
+            SIGNAL_OFFSET + SIGNAL_BYTES - 1,
+        ] {
+            slot[offset] ^= 1;
+            assert!(
+                validate_release_slot(&slot).is_err(),
+                "slot byte {offset:#x}"
+            );
+            slot[offset] ^= 1;
+        }
+    }
+
     #[test]
     fn release_requires_the_canonical_player_slot() {
         let companion = vec![0; COMPANION_BYTES];
@@ -873,6 +1085,12 @@ mod tests {
         data[seal_offset..seal_offset + 4].copy_from_slice(&header[12..]);
         assert_eq!(SLOT, 11 * 1024 * 1024);
         validate_release_slot(&data).unwrap();
+        assert!(
+            crate::nano::Nano::load(&data)
+                .unwrap()
+                .take_emmc()
+                .is_none()
+        );
         assert!(validate_release_slot(&data[..SLOT - 1]).is_err());
         data.push(0);
         assert!(validate_release_slot(&data).is_err());
@@ -1054,6 +1272,10 @@ mod tests {
         let candidate = nano::pack_elf(&raw, nano::PLAYER_PROFILE).unwrap();
 
         for (format, bytes) in [("ELF", &raw), ("ODP1", &odp), ("candidate", &candidate)] {
+            if format == "ODP1" && image.signals.is_some() {
+                assert!(decode(bytes).is_err());
+                continue;
+            }
             let loaded = decode(bytes).unwrap_or_else(|e| panic!("{format}: {e}"));
             assert_eq!(loaded.rx, image.rx, "{format}");
             assert_eq!(loaded.extension, Some(extension), "{format}");

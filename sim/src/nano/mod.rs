@@ -86,6 +86,7 @@ pub struct Nano {
     cal_track_snapshot: Option<Cpu>,
     cycle_budget: i64,
     board: bus::Board,
+    signal_backing: Option<emmc::SignalBacking>,
 }
 
 impl Nano {
@@ -97,6 +98,7 @@ impl Nano {
         let image = if let Some(info) = &retail {
             image::Image {
                 rx: info.rx,
+                signals: None,
                 cal: None,
                 extension: None,
                 foreground_used: None,
@@ -105,11 +107,17 @@ impl Nano {
             image::decode(data)?
         };
         let mut board = bus::Board::new(image.rx);
+        let signal_backing = image.signals.map(emmc::SignalBacking::new);
         if let Some(info) = retail {
             board.load_retail(info.ram.into_iter().chain(info.startup))?;
             board.emmc = Some(Box::new(emmc::Controller::new(EmmcImage::retail(
                 &data[..data.len().min(opendac::nano_layout::SLOT_BYTES)],
             ))));
+        }
+        if let Some(backing) = &signal_backing {
+            let mut card = EmmcImage::formatted_internal_sd();
+            backing.populate(&mut card);
+            board.emmc = Some(Box::new(emmc::Controller::new(card)));
         }
         if let Some(extension) = image.extension {
             board.load_extension(extension);
@@ -139,6 +147,7 @@ impl Nano {
             cal_track_snapshot: None,
             cycle_budget: 0,
             board,
+            signal_backing,
         })
     }
 
@@ -501,8 +510,17 @@ impl Nano {
         self.board.sd.mount(files)
     }
 
-    /// Attach internal media with a fresh controller. Call before running firmware.
-    pub fn attach_emmc(&mut self, image: EmmcImage) {
+    /// Attach internal media with a fresh controller, seeding empty player signal sectors.
+    /// Call before running firmware.
+    pub fn attach_emmc(&mut self, mut image: EmmcImage) {
+        if let Some(backing) = &self.signal_backing {
+            backing.populate(&mut image);
+        }
+        self.attach_emmc_raw(image);
+    }
+
+    /// Attach internal media exactly as supplied. Use for missing or damaged player sectors.
+    pub fn attach_emmc_raw(&mut self, image: EmmcImage) {
         self.board.emmc = Some(Box::new(emmc::Controller::new(image)));
     }
 

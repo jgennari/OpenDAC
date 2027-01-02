@@ -30,6 +30,9 @@ const FULL: u32 = 1 << 3;
 const BUSY: u32 = 1 << 9;
 
 const SECTOR_BYTES: usize = 512;
+const PRIMARY_SLOT_LBA: u32 = 8192;
+const SIGNAL_STORE_LBA: u32 =
+    PRIMARY_SLOT_LBA + (opendac::signal_store::OFFSET / SECTOR_BYTES) as u32;
 type Sector = [u8; SECTOR_BYTES];
 const RCA: u32 = 1 << 16;
 const SD_RCA: u32 = 0x1234 << 16;
@@ -84,11 +87,39 @@ pub struct EmmcImage {
     sd_faults: SdFaults,
 }
 
+/// Seed for the sectors supplied by a player image on a fresh card.
+pub(super) struct SignalBacking {
+    header: Sector,
+    bytes: Box<[u8]>,
+}
+
+impl SignalBacking {
+    pub(super) fn new(store: super::image::SignalStore<'_>) -> Self {
+        Self {
+            header: *store.header,
+            bytes: Box::from(&store.bytes[..]),
+        }
+    }
+
+    pub(super) fn populate(&self, image: &mut EmmcImage) {
+        let end = SIGNAL_STORE_LBA + (self.bytes.len() / SECTOR_BYTES) as u32;
+        if image.retail
+            || image.sectors.contains_key(&PRIMARY_SLOT_LBA)
+            || image.sectors.range(SIGNAL_STORE_LBA..end).next().is_some()
+        {
+            return;
+        }
+        image.store(PRIMARY_SLOT_LBA, self.header);
+        for (lba, sector) in (SIGNAL_STORE_LBA..end).zip(self.bytes.chunks_exact(SECTOR_BYTES)) {
+            image.store(lba, sector.try_into().unwrap());
+        }
+    }
+}
+
 impl EmmcImage {
     /// Build a fresh, disposable physical SD layout. See docs/development/internal-storage.md.
     /// Loader LBA zero begins 8192 sectors into the device, after the boot metadata.
     pub(super) fn retail(data: &[u8]) -> Self {
-        const SLOT_START: u32 = 8192;
         const MBR: u32 = USER_START - 64;
         let mut media = Self::formatted_internal_sd();
         media.retail = true;
@@ -96,13 +127,13 @@ impl EmmcImage {
         put32(&mut header, 0, 0xfcdc_8c3b);
         media.store(64, header);
         let mut geometry = [0; SECTOR_BYTES];
-        geometry[2..4].copy_from_slice(&(((MBR - SLOT_START) / 2048) as u16).to_le_bytes());
+        geometry[2..4].copy_from_slice(&(((MBR - PRIMARY_SLOT_LBA) / 2048) as u16).to_le_bytes());
         geometry[10..14].copy_from_slice(b"NANO");
         media.store(65, geometry);
         for (i, chunk) in data.chunks(SECTOR_BYTES).enumerate() {
             let mut sector = [0; SECTOR_BYTES];
             sector[..chunk.len()].copy_from_slice(chunk);
-            media.store(SLOT_START + i as u32, sector);
+            media.store(PRIMARY_SLOT_LBA + i as u32, sector);
         }
         media
     }
