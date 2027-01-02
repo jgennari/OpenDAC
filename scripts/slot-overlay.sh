@@ -13,7 +13,7 @@ out="$OVERLAY_DIR/board"
 RUSTFLAGS="--cfg opendac_experimental_app_slot" cargo build --offline --locked \
     --release -p opendac-board --lib --target "$target" --target-dir "$out"
 lib="$out/$target/release"
-cargo build --offline --locked --release -p opendac --lib --target "$target" --target-dir "$out"
+RUSTFLAGS="--cfg opendac_experimental_app_slot" cargo build --offline --locked --release -p opendac --lib --target "$target" --target-dir "$out"
 host=$(rustc -vV | sed -n 's/^host: //p')
 objcopy="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-objcopy"
 rustc --edition=2024 --target "$target" -C opt-level=s -C panic=abort \
@@ -21,6 +21,7 @@ rustc --edition=2024 --target "$target" -C opt-level=s -C panic=abort \
     -C "link-arg=-T$PWD/experiments/overlay/overlay.ld" \
     experiments/slot-overlay/tone.rs -o "$OVERLAY_DIR/overlay-tone.elf"
 "$objcopy" -O binary "$OVERLAY_DIR/overlay-tone.elf" "$OVERLAY_DIR/overlay-tone.bin"
+./scripts/signal-overlay.sh
 node experiments/slot-overlay/pack.mjs
 build_kernel() {
     local name=$1
@@ -32,6 +33,7 @@ build_kernel() {
     "$objcopy" -O binary "$OVERLAY_DIR/$name.elf" "$OVERLAY_DIR/$name.bin"
 }
 build_kernel probe --cfg storage_probe
+build_kernel signals --cfg signal_storage --extern "opendac=$lib/libopendac.rlib"
 build_kernel kernel
 cargo test --offline --locked -p opendac-sim --lib nano::slot_overlay:: \
     -- --ignored --nocapture

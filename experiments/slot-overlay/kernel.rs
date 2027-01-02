@@ -1,7 +1,7 @@
 //! Virtual Nano only. No interrupts or other storage owners in this proof.
 #![no_std]
 #![no_main]
-#[cfg(not(storage_probe))]
+#[cfg(not(any(storage_probe, signal_storage)))]
 use core::arch::asm;
 use core::arch::global_asm;
 #[cfg(storage_probe)]
@@ -69,7 +69,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 }
 
 const HEADER: &[u8; 512] = include_bytes!(concat!(env!("OVERLAY_DIR"), "/header"));
-#[cfg(not(storage_probe))]
+#[cfg(not(any(storage_probe, signal_storage)))]
 include!(concat!(env!("OVERLAY_DIR"), "/records.rs"));
 
 #[cfg(not(storage_probe))]
@@ -78,7 +78,7 @@ include!(concat!(env!("OVERLAY_DIR"), "/records.rs"));
 mod abi;
 
 // Only the resident caller can request an image. Never branch to a value from media.
-#[cfg(not(storage_probe))]
+#[cfg(not(any(storage_probe, signal_storage)))]
 fn invoke(slot: &mut PrimarySlot<Bus>, id: usize, sector: &mut [u8; 512]) -> Result<u32, u32> {
     let start = 2048 + ((id - 1) * 9) as u32;
     slot.read_sector(start, sector).map_err(|_| 3u32)?;
@@ -125,7 +125,7 @@ fn invoke(slot: &mut PrimarySlot<Bus>, id: usize, sector: &mut [u8; 512]) -> Res
         Ok(call(if id == 3 { 1000 } else { 12 }, -5))
     }
 }
-#[cfg(not(storage_probe))]
+#[cfg(not(any(storage_probe, signal_storage)))]
 fn clear() {
     // Erase on exit, including partial loads, before publishing any result.
     unsafe {
@@ -133,7 +133,14 @@ fn clear() {
         asm!("dsb sy", "isb sy", options(nostack));
     }
 }
-fn run() -> Result<(), u32> {
+#[cfg(signal_storage)]
+#[allow(dead_code)]
+#[path = "../signal-overlay/src/abi.rs"]
+mod signal_abi;
+#[cfg(signal_storage)]
+mod signals;
+
+fn bus() -> Bus {
     let mut bus = Bus {
         last: 0,
         ticks: 0,
@@ -142,7 +149,15 @@ fn run() -> Result<(), u32> {
     bus.write32(0xe000e014, 0xffffff);
     bus.write32(0xe000e018, 0);
     bus.write32(0xe000e010, 5);
-    let mut dev = Emmc::open(bus).ok_or(1u32)?;
+    bus
+}
+
+#[cfg(signal_storage)]
+use signals::run;
+
+#[cfg(not(signal_storage))]
+fn run() -> Result<(), u32> {
+    let mut dev = Emmc::open(bus()).ok_or(1u32)?;
     let result = (|| {
         let mut scratch = [0; 512];
         let mut slot = PrimarySlot::verify(&mut dev, HEADER, &mut scratch).map_err(|_| 2u32)?;
@@ -150,7 +165,7 @@ fn run() -> Result<(), u32> {
         {
             probe::check(&mut slot, &mut scratch)
         }
-        #[cfg(not(storage_probe))]
+        #[cfg(not(any(storage_probe, signal_storage)))]
         {
             clear();
             for (n, id) in [1, 2, 3, 1].into_iter().enumerate() {

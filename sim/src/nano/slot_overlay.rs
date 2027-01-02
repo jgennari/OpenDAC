@@ -25,7 +25,7 @@ fn load_swap_and_reject() {
         (Some(1024 * 1024 + 9 * 512 + 24), [6, 3, 0, 0, 0]),
         (Some(1024 * 1024 + 19 * 512), [6, 3, 12, 0, 0]),
     ] {
-        let mut image = base[..1024 * 1024 + 27 * 512].to_vec();
+        let mut image = base.clone();
         for (i, data) in [&a, &b, &tone].into_iter().enumerate() {
             let start = 1024 * 1024 + i * 9 * 512;
             image[start..start + data.len()].copy_from_slice(data);
@@ -35,7 +35,7 @@ fn load_swap_and_reject() {
         }
         let mut nano = Nano::load(&kernel).unwrap();
         nano.enable_stack_measurement();
-        nano.attach_emmc(EmmcImage::retail(&image));
+        nano.attach_emmc(primary_card(&image, true));
         let mailbox = |n: &mut Nano| {
             std::array::from_fn::<_, 5, _>(|i| n.board.read(0x03004000 + i as u32 * 4, 4).unwrap())
         };
@@ -130,4 +130,91 @@ fn probe_unmodified_primary() {
         primary_card(&base, true).with_short_transfer(17, 8192 + 450, 64),
         [3, 450, 4, 3],
     );
+}
+
+#[test]
+#[ignore = "requires paired Signal Tools images built by scripts/slot-overlay.sh"]
+fn signal_swaps_from_primary() {
+    use opendac::signal::{Live, Signal};
+    let dir = std::path::PathBuf::from(std::env::var_os("OVERLAY_DIR").unwrap());
+    let read = |name: &str| std::fs::read(dir.join(name)).unwrap();
+    let kernel = read("signals.bin");
+    let mut base = std::fs::read(std::env::var_os("OVERLAY_BASE").unwrap()).unwrap();
+    validate_release_slot(&base).unwrap();
+    let a = read("sustained");
+    let b = read("finite");
+    let second = 1024 * 1024 + 16384;
+    base[1024 * 1024..1024 * 1024 + a.len()].copy_from_slice(&a);
+    base[second..second + b.len()].copy_from_slice(&b);
+
+    let run = |card, expected: [u32; 5], completed: usize| {
+        let mut nano = Nano::load(&kernel).unwrap();
+        nano.enable_stack_measurement();
+        nano.attach_emmc(card);
+        for _ in 0..2000 {
+            nano.run(10_000).unwrap();
+            if nano.board.read(0x03004000, 4).unwrap() != 0 {
+                break;
+            }
+        }
+        let got = std::array::from_fn(|i| nano.board.read(0x03004000 + i as u32 * 4, 4).unwrap());
+        let peak = nano.stack_watermarks().unwrap().msp_peak_bytes;
+        eprintln!("signal storage {got:?}, MSP {peak}");
+        assert_eq!(got, expected);
+        assert!((1..=3840).contains(&peak));
+        let mut services = 0;
+        for (n, signal) in [Signal::Sine(440), Signal::Linear, Signal::Sine(440)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut block = [[0; 2]; 480];
+            if n < completed {
+                assert_eq!(
+                    Live::new(signal).unwrap().render_serviced(
+                        signal,
+                        false,
+                        false,
+                        &mut block,
+                        &mut || services += 1
+                    ),
+                    (480, false)
+                );
+            }
+            for (i, sample) in block.into_iter().flatten().enumerate() {
+                assert_eq!(
+                    nano.board
+                        .read(0x03010000 + 4 * (960 * n + i) as u32, 4)
+                        .unwrap(),
+                    sample,
+                    "block {n} sample {i}"
+                );
+            }
+        }
+        assert_eq!(nano.board.read(0x03004020, 4).unwrap(), services);
+        for addr in (0x03018000..0x0301c000)
+            .chain(0x03020000..0x03020200)
+            .step_by(4)
+        {
+            assert_eq!(nano.board.read(addr, 4).unwrap(), 0);
+        }
+    };
+    for sd in [true, false] {
+        run(primary_card(&base, sd), [42, 480, 480, 480, 0], 3);
+    }
+    let lba = 8192 + (second / 512) as u32 + 1;
+    for card in [
+        primary_card(&base, true).with_data_crc_error(17, lba, 64),
+        primary_card(&base, true).with_data_timeout(17, lba, 64),
+    ] {
+        run(card, [7, 480, 0, 0, 3], 1);
+    }
+    run(
+        primary_card(&base, true).with_short_transfer(17, lba, 64),
+        [3, 480, 0, 0, 3],
+        1,
+    );
+    base[second + b.len() - 1] ^= 1;
+    run(primary_card(&base, true), [6, 480, 0, 0, 6], 1);
+    base[second..second + b.len()].fill(0);
+    run(primary_card(&base, true), [6, 480, 0, 0, 6], 1);
 }

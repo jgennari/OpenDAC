@@ -58,3 +58,29 @@ different module. A short transfer can fail with successful retirement.
 The negative cases cover an absent header, mutations in each subsequent
 sample, CRC error, timeout and early completion. Modeled address translation
 cannot confirm a physical mapping or a card latency budget.
+
+## Signal Tools from SDMMC1
+
+The command also runs [the independent module tests](../../scripts/signal-overlay.sh)
+and links a [Signal Tools kernel](signals.rs). On another disposable card,
+primary-relative LBAs 2048 and 2080 hold two SIG1 binaries in separate
+16 KiB extents. Their expected lengths and CRCs come from the host build.
+The guest has no embedded fallback renderer. The host verifies that the
+original extents were empty. This is a fixture layout only.
+
+Each request opens the controller, checks the slot header, copies the
+requested sectors through one 512 B buffer, checks the destination and ABI,
+then retires storage before executing either entry point. The kernel calls
+init and render for 440 Hz sine, linear sweep and 440 Hz sine in succession.
+Each module returns before the next request. Code and state are cleared
+together even after partial reads. Failed retirement ends the run.
+
+The host compares all stereo words of each 480-frame block with Live and
+counts resident service callbacks. It checks final erasure and exercises
+absent or corrupt B, interrupted transfers and failed retirement. Mailbox
+words 0–4 hold status, three render counts and the underlying load error.
+Word 8 counts service calls. Test-only buffers start at 0x03010000 for output
+and 0x03020000 for opaque state. These addresses would collide with player
+data. Only the candidate execution range 0x03018000–0x0301bfff is under
+consideration for the player. No DMA, IRQ or concurrent storage use occurs
+in this kernel. See the [migration plan](../../docs/development/120-dynamic.md).

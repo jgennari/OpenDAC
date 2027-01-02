@@ -40,3 +40,15 @@ writeFileSync(dir + '/samples.rs', 'const SECTORS:[u32;' + sectors.length +
   ']=' + JSON.stringify(sectors) + ';\n')
 writeFileSync(dir + '/samples.bin', Buffer.concat(sectors.map(lba =>
   base.subarray(lba * 512, (lba + 1) * 512))))
+
+// Pin the two trusted binaries in the test kernel by length and checksum.
+// Only the disposable guest card receives their executable bytes.
+const signals = ['sustained', 'finite'].map((name, i) => {
+  const bytes = readFileSync('target/signal-overlay/' + name + '.bin')
+  assert.ok(bytes.length > 32 && bytes.length <= 16384 && bytes.length % 2 === 0)
+  const start = 1024 * 1024 + i * 16384
+  assert.ok(base.subarray(start, start + 16384).every(v => v === 0))
+  writeFileSync(dir + '/' + name, bytes)
+  return [bytes.length, crc32(bytes)]
+})
+writeFileSync(dir + '/signals.rs', 'const EXPECTED:[[u32;2];2]=' + JSON.stringify(signals) + ';\n')
