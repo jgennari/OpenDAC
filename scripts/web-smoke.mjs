@@ -167,6 +167,35 @@ function observeErrors(page, errors) {
     });
 }
 
+async function checkFeatures(page, nav) {
+    const link = nav.getByRole('link', { name: 'Features', exact: true });
+    const isMobile = page.viewportSize().width < 480;
+    assert.equal(await link.getAttribute('href'), '#features');
+    if (isMobile) {
+        await link.tap();
+    } else {
+        await link.press('Enter');
+    }
+    assert.equal(new URL(page.url()).hash, '#features');
+
+    const features = page.getByRole('region', { name: 'Features', exact: true });
+    assert.equal(await features.getByRole('heading', { level: 2, name: 'Features' }).count(), 1);
+    assert.equal(await features.getByRole('listitem').count(), 12);
+    assert.ok(await features.evaluate(section => {
+        const { top, bottom } = section.querySelector('h2').getBoundingClientRect();
+        return top >= 0 && bottom <= window.innerHeight;
+    }), 'The anchor should bring the Features heading into view');
+    assert.ok(await features.evaluate(section => {
+        const controls = document.querySelector('#firmware-panel');
+        return section.getBoundingClientRect().top >= controls.getBoundingClientRect().bottom;
+    }), 'Features should appear below the emulator controls');
+    const columns = await features.getByRole('list').evaluate(list =>
+        getComputedStyle(list).gridTemplateColumns.split(' ').length);
+    assert.equal(columns, isMobile ? 1 : 3, 'The feature grid should adapt to the viewport');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth),
+        'The feature grid should fit the viewport');
+}
+
 async function smoke(page, url, errors) {
     await page.addInitScript(observeBrowser);
     await page.goto(url, { waitUntil: 'load' });
@@ -212,6 +241,7 @@ async function smoke(page, url, errors) {
         await waitFor('a nonblank firmware OLED', () => readOled(page, canvas), errors);
         if (page.viewportSize().width >= 1000) await checkWheel(page, canvas, errors);
     }
+    await checkFeatures(page, nav);
     console.log(release
         ? `PASS: WebAssembly instantiated and ${release} booted automatically`
         : 'PASS: WebAssembly instantiated and waited for a firmware image');
@@ -255,6 +285,12 @@ async function smokeInstallerOnEdge(page, url) {
     await tooltip.waitFor({ state: 'visible' });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth),
         'The header and visible installer tooltip should fit the 360px viewport');
+    await page.setViewportSize({ width: 320, height: 740 });
+    assert.ok(await tooltip.evaluate(element => {
+        const { left, right } = element.getBoundingClientRect();
+        return left >= 0 && right <= window.innerWidth
+            && document.documentElement.scrollWidth === window.innerWidth;
+    }), 'The header and installer tooltip should fit the 320px viewport');
     await page.keyboard.press('Escape');
     await tooltip.waitFor({ state: 'hidden' });
     console.log('PASS: Disabled Edge installer, tooltip, keyboard navigation and narrow header');

@@ -122,6 +122,18 @@ a:hover {
   text-decoration: underline;
 }
 
+@media (max-width: 36rem) {
+  .site-header nav {
+    flex-basis: 100%;
+    justify-content: flex-start;
+    gap: 0.25rem 0.625rem;
+  }
+
+  #installer-trigger {
+    margin-inline-start: auto;
+  }
+}
+
 .intro {
   padding-block: clamp(2rem, 5vw, 4rem) clamp(1.25rem, 3vw, 2.25rem);
 }
@@ -443,6 +455,62 @@ kbd {
   background: white;
   color: var(--ink);
   font: 0.8125rem/1.55 var(--mono);
+}
+
+.features {
+  margin-block: clamp(2.5rem, 6vw, 5rem) clamp(2rem, 5vw, 4rem);
+  padding-block-start: clamp(1.5rem, 3.5vw, 2.75rem);
+  border-block-start: 1px solid var(--line);
+  scroll-margin-block-start: 1rem;
+}
+
+.features h2 {
+  font-size: clamp(1.85rem, 4vw, 3rem);
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+}
+
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(0.65rem, 1.5vw, 1rem);
+  margin: 1.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feature-grid li {
+  min-width: 0;
+  padding: clamp(1rem, 2vw, 1.5rem);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: #fbfaf7;
+}
+
+.feature-grid h3 {
+  margin: 0 0 0.4rem;
+  color: var(--accent);
+  font-size: 1.0625rem;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+.feature-grid p {
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+@media (max-width: 56rem) {
+  .feature-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 36rem) {
+  .feature-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .site-footer {
