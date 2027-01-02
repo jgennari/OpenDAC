@@ -218,14 +218,15 @@ fn gpio_detents_at_offset(offset: u32) {
         p.nano.run(19_200).unwrap(); // 800 us at 48 MHz, two cycles per budget unit.
         p.nano.set_wheel_phase(phases[1]);
     };
-    detent(&mut p, [1, 2]);
+    // Wheel-right exposes the opposite edge of the encoder.
+    detent(&mut p, [3, 2]);
     assert!(p.advance(SETTLE).is_empty());
     assert_ne!(
         *p.nano.frame(),
         initial,
         "idle editor lost the forward detent"
     );
-    detent(&mut p, [1, 0]);
+    detent(&mut p, [3, 0]);
     assert!(p.advance(SETTLE).is_empty());
     assert_eq!(
         *p.nano.frame(),
@@ -243,10 +244,10 @@ fn gpio_detents_at_offset(offset: u32) {
 
     // Check each step so a missed forward and reverse turn cannot cancel.
     for (phases, expected) in [
-        ([1, 2], 540.0),
-        ([3, 0], 640.0),
         ([3, 2], 540.0),
-        ([1, 0], 440.0),
+        ([1, 0], 640.0),
+        ([1, 2], 540.0),
+        ([3, 0], 440.0),
     ] {
         let before = p.nano.cycles();
         detent(&mut p, phases);

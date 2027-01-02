@@ -133,7 +133,7 @@ async function readOled(page, canvas) {
     const scale = Math.min(box.width / 1120, box.height / 516);
     const png = await page.screenshot({
         clip: {
-            x: Math.round(box.x + (box.width - 1120 * scale) / 2 + 330 * scale),
+            x: Math.round(box.x + (box.width - 1120 * scale) / 2 + 534 * scale),
             y: Math.round(box.y + (box.height - 516 * scale) / 2 + 226 * scale),
             width: Math.round(256 * scale),
             height: Math.round(64 * scale),
@@ -165,7 +165,7 @@ function readCanvasOled(page) {
         const canvas = document.querySelector('#opendac');
         const { width, height } = canvas;
         const scale = Math.min(width / 1120, height / 516);
-        const x = Math.floor((width - 1120 * scale) / 2 + 330 * scale);
+        const x = Math.floor((width - 1120 * scale) / 2 + 534 * scale);
         const y = Math.floor((height - 516 * scale) / 2 + 226 * scale);
         const context = canvas.getContext('2d');
         const image = context.getImageData(x, y, Math.ceil(256 * scale), Math.ceil(64 * scale));
@@ -219,7 +219,10 @@ async function verifySettingsEqualizer(page, { stableOled, select, toolsCard }) 
         setting = await rotate('ArrowDown', setting, `Settings card at index ${index}`);
     }
     await page.keyboard.press('ArrowDown');
-    await stableOled('Settings Equalizer at index 6', isEqualizerCard);
+    // Older images have no Display card before Equalizer.
+    const sixth = await stableOled('Settings card at index 6', (frame) => differentOled(setting, frame));
+    if (!isEqualizerCard(sixth)) await page.keyboard.press('ArrowDown');
+    await stableOled('Settings Equalizer', isEqualizerCard);
     await select();
     await stableOled('Equalizer overview', isEqualizerOverview);
     await page.keyboard.press('Escape');

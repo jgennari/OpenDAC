@@ -223,7 +223,6 @@ impl Board {
     ) -> Result<(), String> {
         self.retail = true;
         self.input.retail = true;
-        self.panel.guest_orientation = true;
         self.ram.append(&mut self.rx);
         self.ram.resize((RETAIL_END - RAM_BASE) as usize, 0);
         for (addr, bytes) in ram {

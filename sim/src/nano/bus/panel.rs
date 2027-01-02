@@ -12,8 +12,6 @@ pub(super) struct Panel {
     ram: [u8; FRAME_LEN * 2],
     start: usize,
     enabled: bool,
-    // OpenDAC already rotates its framebuffer for the physical mount.
-    pub(super) guest_orientation: bool,
     segment_remap: bool,
     reverse_scan: bool,
     page: usize,
@@ -35,7 +33,6 @@ impl Default for Panel {
             ram: [0; FRAME_LEN * 2],
             start: 0,
             enabled: false,
-            guest_orientation: false,
             segment_remap: false,
             reverse_scan: false,
             page: 0,
@@ -140,11 +137,11 @@ impl Panel {
                 self.publish();
             }
             0xb0..=0xb7 => self.page = usize::from(byte & 7),
-            0xa0 | 0xa1 if self.guest_orientation => {
+            0xa0 | 0xa1 => {
                 self.segment_remap = byte == 0xa1;
                 self.publish();
             }
-            0xc0 | 0xc8 if self.guest_orientation => {
+            0xc0 | 0xc8 => {
                 self.reverse_scan = byte == 0xc8;
                 self.publish();
             }
@@ -199,7 +196,6 @@ mod tests {
     #[test]
     fn independent_segment_and_scan_direction() {
         let mut panel = Panel {
-            guest_orientation: true,
             enabled: true,
             ..Panel::default()
         };

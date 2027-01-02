@@ -202,8 +202,13 @@ impl Desktop {
                     device.loader,
                 )
             } else if let Some(guest) = &self.input.firmware.running {
-                self.panel
-                    .draw_nano(&guest.frame, guest.steps, pressed, false, Loader::Ready)
+                self.panel.draw_nano(
+                    &self.input.orientation.guest_frame(&guest.frame),
+                    guest.steps,
+                    pressed,
+                    false,
+                    Loader::Ready,
+                )
             } else {
                 self.panel.draw_empty(self.input.firmware.error())
             };
@@ -482,7 +487,7 @@ impl DesktopInput {
             }
             device.transport.send(event);
         } else if let Some(guest) = &mut self.firmware.running {
-            guest.input(event);
+            guest.input(self.orientation.guest_input(event));
         }
     }
     fn hovered(&self) -> Option<Control> {
@@ -1120,11 +1125,11 @@ fn snapshot(
         if let Event::Rotate(n) = event {
             steps = steps.wrapping_add(n);
         }
-        nano.input(event);
+        nano.input(orientation.guest_input(event));
         nano.run(5_000_000)?;
         nano.drain();
     }
-    let frame = opendac::device_protocol::framebuffer(nano.frame());
+    let frame = orientation.guest_frame(&opendac::device_protocol::framebuffer(nano.frame()));
     let image = if mode == "--snapshot" {
         let panel = Panel::new(2, orientation);
         let image = panel.draw_nano(&frame, steps, None, false, Loader::Ready);

@@ -61,12 +61,27 @@ impl Loader {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Orientation {
-    #[default]
     WheelLeft,
+    #[default]
     WheelRight,
 }
 
 impl Orientation {
+    pub fn guest_input(self, event: opendac::ui::Event) -> opendac::ui::Event {
+        match self {
+            Self::WheelRight => event,
+            Self::WheelLeft => opendac_sim::nano::reverse_controls(event),
+        }
+    }
+
+    pub fn guest_frame(self, frame: &Framebuffer) -> Framebuffer {
+        let mut view = frame.clone();
+        if self == Self::WheelLeft {
+            view.rotate_180();
+        }
+        view
+    }
+
     pub fn toggle(&mut self) {
         *self = match self {
             Self::WheelLeft => Self::WheelRight,

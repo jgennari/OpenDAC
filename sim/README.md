@@ -57,7 +57,9 @@ See the [split ELF test procedure](../docs/development/split-sim.md) for additio
 
 For a tone in player firmware v0.3.2 or later, open **Tools → Sine Tone** from Home. Set the system output volume low. Press Next for 1 kHz, then press **Space** to start the tone. Turn the wheel to retune it, press **Space** to pause or resume, and press **Esc** to stop.
 
-The player starts with the wheel on the left and buttons above. Press **R** to switch to the wheel on the right and buttons below. From left to right, the buttons are Play/Pause, Previous and Next with the wheel on the left, or Previous, Next and Play/Pause with the wheel on the right. The OLED stays upright. Rotation preserves playback, selection and sleep state. Drag down to advance and up to go back through a list in either orientation.
+Virtual Nano starts wheel-right with the buttons below. Press **R** to turn the whole device, including the OLED, without interrupting playback. The desktop app and browser remember this separately for each firmware image, identified by its contents. Renaming the file keeps the choice. A different build starts wheel-right. If local storage is unavailable, rotation still works for the session.
+
+To change OpenDAC itself, choose **Settings → Display → Wheel position**, select **Left** or **Right** and click to confirm. Press **R** to match the chassis if the screen is upside down. With the screen upright, drag down to advance and up to go back. The buttons from left to right are Previous, Next and Play/Pause with the wheel on the right, or Play/Pause, Previous and Next with the wheel on the left. Older OpenDAC images use wheel-left.
 
 | Action | Mouse or trackpad | Keyboard |
 |---|---|---|

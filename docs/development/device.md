@@ -10,7 +10,7 @@ Render the device in a **perfectly orthographic, straight-on, horizontal orienta
 
 - OLED display facing directly toward the viewer.
 - Red rotary wheel on the right.
-- Physical buttons protruding below the bottom edge. The measurements below use this wheel-right view. At startup rotate the body 180° so the wheel is on the left and the buttons are above the display. Keep the text upright.
+- Physical buttons protruding below the bottom edge. The measurements below use this wheel-right view. Use this view on first launch. Rotate the case and OLED together when the user presses R.
 - SNOWSKY emblem and ECHO NANO branding on the left.
 - No perspective distortion, camera rotation or isometric projection.
 - No visible rear panel, headphone jack, USB port or microSD slot.

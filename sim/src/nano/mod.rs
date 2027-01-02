@@ -10,6 +10,16 @@ mod dma;
 mod emmc;
 mod image;
 mod retail;
+
+/// A half-turn exchanges the rocker ends and reverses the exposed wheel edge.
+pub fn reverse_controls(event: Event) -> Event {
+    match event {
+        Event::Rotate(n) => Event::Rotate(n.saturating_neg()),
+        Event::Previous => Event::Next,
+        Event::Next => Event::Previous,
+        other => other,
+    }
+}
 mod sd;
 mod stack;
 mod usb;
@@ -462,8 +472,10 @@ impl Nano {
         self.board.power_hold_output()
     }
 
+    /// Physical inputs viewed with the wheel on the right. The board's GPIO
+    /// and ADC gestures were calibrated with the wheel on the left.
     pub fn input(&mut self, event: Event) {
-        self.board.input(event);
+        self.board.input(reverse_controls(event));
     }
 
     /// Drive raw quadrature levels (00, 01, 11, 10) without queuing a gesture.

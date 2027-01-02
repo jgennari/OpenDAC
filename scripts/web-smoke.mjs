@@ -98,7 +98,7 @@ async function panelGeometry(canvas) {
 }
 
 // Read the actual composited OLED so this also works with a WebGL renderer.
-async function readOled(page, canvas, right = false) {
+async function readOled(page, canvas, right = true) {
     const { x, y, scale } = await panelGeometry(canvas);
     const png = await page.screenshot({
         clip: {
@@ -132,12 +132,15 @@ async function checkWheel(page, canvas, errors) {
     await canvas.scrollIntoViewIfNeeded();
     const { x, y, scale } = await panelGeometry(canvas);
     const scroll = await page.evaluate(() => scrollY);
-    for (const right of [false, true]) {
-        if (right) await page.keyboard.press('r');
+    for (const right of [true, false]) {
+        if (!right) await page.keyboard.press('r');
         await page.mouse.move(x + (right ? 1010 : 110) * scale, y + 258 * scale);
         await waitFor('wheel hit test', () => canvas.evaluate(c => c.hasAttribute('data-wheel-hover')), errors);
         // Ignore the status bar and wait for the menu to settle after boot.
-        const menu = async () => (await readOled(page, canvas, right))?.slice(128 * 9);
+        const menu = async () => {
+            const pixels = await readOled(page, canvas, right);
+            return (right ? pixels : pixels?.split('').reverse().join(''))?.slice(128 * 9);
+        };
         await delay(500);
         const home = await waitFor('home card', menu, errors);
         await page.mouse.wheel(0, 1);
@@ -149,6 +152,7 @@ async function checkWheel(page, canvas, errors) {
         await waitFor('reverse scroll to restore home', async () => await menu() === home, errors);
         assert.equal(await page.evaluate(() => scrollY), scroll, 'Scrolling the wheel moved the page');
     }
+    await page.keyboard.press('r');
     await page.mouse.move(x + 560 * scale, y + 258 * scale);
     await page.mouse.wheel(0, -60);
     await waitFor('page scrolling outside the wheel', () => page.evaluate(top => scrollY < top, scroll), errors);
@@ -222,6 +226,8 @@ async function smoke(page, url, errors) {
         await waitFor(`automatic firmware boot for ${release}`,
             async () => await canvas.getAttribute('data-mode') === 'nano', errors);
         assert.equal(await canvas.getAttribute('data-nano-index'), '0');
+        assert.deepEqual(await page.locator('#firmware-version option').allTextContents(),
+            [`OpenDAC ${release}`], 'Only OpenDAC should be listed before local imports');
     } else {
         await waitFor('the idle emulator', async () => await canvas.getAttribute('data-mode') === 'idle', errors);
         assert.equal(await canvas.getAttribute('data-nano-index'), null);

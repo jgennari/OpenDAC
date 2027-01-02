@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fresh OpenDAC installations start wheel-right. Existing settings retain wheel-left. Choose **Settings → Display → Wheel position** to change sides. Virtual Nano starts wheel-right and remembers **R** rotation per firmware image on desktop and web. Press **R** if an older image appears upside down. [#14](https://github.com/jgennari/OpenDAC/issues/14)
+
 - The website adds a Features grid and an inset firmware selector. Only OpenDAC appears until you import a local file.
 - The browser emulator responds to small trackpad movements and keeps the page still while scrolling over the wheel in either orientation.
 - Virtual Nano now accepts experimental local RKnanoFW `.IMG` imports on desktop and web. RECHO 1.0.0 boots and browses virtual SD files. Host audio remains unverified. Local imports are emulator-only.

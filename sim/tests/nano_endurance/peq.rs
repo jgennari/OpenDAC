@@ -415,7 +415,7 @@ fn open_bass_reduction(nano: &mut Nano) -> Vec<i16> {
     }
     gesture(nano, Rotate(3), "highlight Settings on Home");
     gesture(nano, Select, "open Settings");
-    gesture(nano, Rotate(6), "highlight Equalizer");
+    gesture(nano, Rotate(7), "highlight Equalizer");
     require_text(nano, "SETTINGS", 2, 0, 1, false);
     require_text(nano, "EQ OFF", 24, 24, 1, false);
     gesture(nano, Rotate(1), "highlight Rebuild Library");

@@ -354,7 +354,7 @@ fn target_menu_dismissal_consumes_input_without_activating_controls() {
     let mut input = DesktopInput::new(now);
     click(&mut input, now, SELECTOR);
     key(&mut input, now, ArrowRight, Pressed);
-    click(&mut input, now, (293., 111.));
+    click(&mut input, now, (827., 405.));
     assert!(!input.target().open);
 
     for dismiss in [Escape, KeyB, KeyL, KeyW] {
@@ -500,7 +500,7 @@ fn device_keyboard_mouse_and_hold_route_to_the_device() {
         now,
         WindowEvent::CursorMoved {
             device_id,
-            position: PhysicalPosition::new(113., 258.),
+            position: PhysicalPosition::new(1007., 258.),
         },
     );
     route(
@@ -672,7 +672,7 @@ fn desktop_keyboard_respects_modifiers_and_repeat_policy() {
         assert!(!keyboard_event(&mut input, now, shortcut, Pressed, false).redraw);
         assert!(!keyboard_event(&mut input, now, shortcut, Released, false).redraw);
     }
-    assert_eq!(input.orientation, Orientation::WheelLeft);
+    assert_eq!(input.orientation, Orientation::WheelRight);
     for (state, repeat) in [(Pressed, false), (Pressed, true), (Released, false)] {
         keyboard_event(&mut input, now, ArrowRight, state, repeat);
     }
@@ -696,8 +696,8 @@ fn desktop_mouse_hits_distinct_controls_in_both_orientations() {
     let now = Instant::now();
     let mut input = connected_input(now);
     for controls in [
-        [(293., 111.), (416., 111.), (512., 111.), (113., 258.)],
         [(827., 405.), (608., 405.), (704., 405.), (1007., 258.)],
+        [(293., 111.), (416., 111.), (512., 111.), (113., 258.)],
     ] {
         for ((x, y), expected) in controls.into_iter().zip([
             Control::Play,
@@ -731,7 +731,7 @@ fn desktop_mouse_drag_captures_outside_wheel_and_scroll_resets() {
     use TouchPhase::*;
     let now = Instant::now();
     let mut input = connected_input(now);
-    route(&mut input, now, cursor(113., 258.));
+    route(&mut input, now, cursor(1007., 258.));
     let line = |y, phase| scroll(MouseScrollDelta::LineDelta(0., y), phase);
     let pixel = |y| {
         scroll(
@@ -754,7 +754,7 @@ fn desktop_mouse_drag_captures_outside_wheel_and_scroll_resets() {
     route(&mut input, now, line(-0.75, Moved));
     route(&mut input, now, cursor(500., 258.));
     assert!(!route(&mut input, now, line(-2., Moved)).redraw);
-    route(&mut input, now, cursor(113., 258.));
+    route(&mut input, now, cursor(1007., 258.));
     assert!(!route(&mut input, now, line(-0.75, Moved)).redraw);
     let before_drag = input.device.as_ref().unwrap().steps;
     route(&mut input, now, mouse_event(MouseButton::Left, Pressed));
@@ -1106,4 +1106,22 @@ fn native_running_audio_realtime() {
             "{name}: {measured:.3} ms exceeded {limit} ms"
         );
     }
+}
+
+#[test]
+fn chassis_rotation_turns_pixels_and_physical_controls_together() {
+    let mut pixels = [0; 512];
+    pixels[0] = 1;
+    let oled = opendac::device_protocol::framebuffer(&pixels);
+    let mut view = Orientation::default();
+    assert_eq!(view, Orientation::WheelRight);
+    assert_eq!(view.guest_frame(&oled), oled);
+    assert_eq!(view.guest_input(Event::Rotate(2)), Event::Rotate(2));
+    view.toggle();
+    assert!(view.guest_frame(&oled).pixel(127, 31));
+    assert_eq!(view.guest_input(Event::Rotate(2)), Event::Rotate(-2));
+    assert_eq!(view.guest_input(Event::Previous), Event::Next);
+    assert_eq!(view.guest_input(Event::Next), Event::Previous);
+    assert_eq!(view.guest_input(Event::Play), Event::Play);
+    assert_eq!(view.guest_frame(&view.guest_frame(&oled)), oled);
 }

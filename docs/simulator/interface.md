@@ -13,7 +13,7 @@ Review the display inside the black window and the physical controls. The surrou
 
 | Constraint | What to design for |
 | --- | --- |
-| Body | FiiO SNOWSKY ECHO NANO, approximately 84 × 23 × 14 mm and 33.5 g. Horizontal, wheel on the left, buttons along the top. |
+| Body | FiiO SNOWSKY ECHO NANO, approximately 84 × 23 × 14 mm and 33.5 g. Horizontal, wheel on the right and buttons below by default. Change **Settings → Display → Wheel position** to use the wheel on the left. |
 | OLED | 0.91 inch diagonal, 128 × 32 pixels, 4∶1, monochrome. Assuming square pixels, the active image is roughly 22.4 × 5.6 mm. This is a size estimate, not a panel measurement. |
 | Inputs | One detented rotary wheel with a push switch, one two-ended Previous/Next rocker and a separate Play/Pause button near the wheel. No touch input. |
 | Processor | Rockchip RK NanoD, dual-core Arm Cortex-M3 class. The player runs in a 224 KiB executable window shared by UI, playback and other firmware code. |

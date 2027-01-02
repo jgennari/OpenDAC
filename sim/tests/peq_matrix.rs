@@ -199,7 +199,7 @@ fn seed(elf: &[u8]) -> EmmcImage {
     );
     player.gesture(Rotate(3), 3); // Settings on Home
     player.gesture(Select, 3);
-    player.gesture(Rotate(6), 3); // Equalizer
+    player.gesture(Rotate(7), 3); // Equalizer
     player.gesture(Select, 76); // Overview and first-entry hint
     player.gesture(Select, 3); // Preset sources
     player.gesture(Rotate(1), 3); // Imported
