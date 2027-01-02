@@ -123,7 +123,39 @@ impl Recipe {
         command
     }
 
+    fn prepare_signals(&self) -> Result<(), Failure> {
+        use opendac::signal_store::{self, BYTES, EXTENT};
+        run(Command::new("bash")
+            .current_dir(&self.root)
+            .arg("scripts/signal-overlay.sh")
+            .arg("--build-only")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("RUSTC_WORKSPACE_WRAPPER"))?;
+        let dir = self.root.join("target/signal-overlay");
+        let mut store = vec![0; BYTES];
+        let mut catalog = signal_store::MAGIC.to_vec();
+        for (index, name) in ["sustained.bin", "finite.bin"].iter().enumerate() {
+            let data = read_bounded(&dir.join(name), EXTENT)?;
+            store[index * EXTENT..][..data.len()].copy_from_slice(&data);
+            catalog.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            catalog.extend_from_slice(&signal_store::crc32(&data).to_le_bytes());
+        }
+        signal_store::validate(&catalog, &store).map_err(str::to_string)?;
+        for (name, data) in [
+            ("store", store),
+            ("catalog", catalog),
+            ("header", nano::signal_header().to_vec()),
+        ] {
+            let path = dir.join(name);
+            if std::fs::read(&path).ok().as_ref() != Some(&data) {
+                std::fs::write(path, data).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
     fn build(&self) -> Result<(), Failure> {
+        self.prepare_signals()?;
         let dir = self.build_dir();
         let worker_dir = dir.join("worker");
         run(self

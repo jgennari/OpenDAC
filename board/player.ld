@@ -13,6 +13,8 @@ PHDRS {
     image PT_LOAD FLAGS(5);
 }
 SECTIONS {
+    .sig_store 0 (INFO) : { KEEP(*(.sig_store)) } :NONE
+    .sig_header 0 (INFO) : { KEEP(*(.sig_header)) } :NONE
     __stack_floor = ORIGIN(STACK);
     /* The first match owns the input section. Leave startup, fault, IRQ,
        USB transport and Loader control in the resident image. */

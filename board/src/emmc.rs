@@ -3,7 +3,7 @@
 
 use crate::sd::Registers;
 
-#[cfg(any(test, opendac_experimental_app_slot))]
+#[cfg(any(test, feature = "split-player", opendac_experimental_app_slot))]
 pub mod app_slot;
 
 const BASE: u32 = 0x6003_0000;
@@ -226,6 +226,14 @@ impl<R: Registers> Emmc<R> {
     fn open_mode(mut regs: R, metrics: &mut [u32; 4], file: bool) -> Option<Self> {
         regs.write32(CRU + 0xc4, 0x0002_0000);
         Self::open_checked(regs, metrics, file).ok()
+    }
+
+    /// Called only with both storage sessions idle. Preserve retirement
+    /// status on failed identification so LiveTools can quarantine the bus.
+    #[cfg(feature = "split-player")]
+    pub fn open_tools(mut regs: R) -> Result<Self, bool> {
+        regs.write32(CRU + 0xc4, 0x0002_0000);
+        Self::open_checked(regs, &mut [0; 4], false)
     }
 
     /// SDMMC0 already owns the shared reset. Touch only SDMMC1's clock,

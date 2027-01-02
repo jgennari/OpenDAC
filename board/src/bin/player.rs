@@ -148,3 +148,7 @@ mod device;
 #[cfg(any(target_os = "none", test))]
 #[path = "player/move_bytes.rs"]
 mod move_bytes;
+
+#[cfg(all(target_os = "none", feature = "split-player"))]
+#[path = "player/dynamic.rs"]
+mod dynamic;

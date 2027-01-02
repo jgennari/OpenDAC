@@ -392,6 +392,10 @@ impl Slot {
             .map_or(0, |m| m.native.cal_stack_watermark())
     }
 
+    pub fn overlay_profile(&self) -> [u32; 6] {
+        self.media.as_ref().map_or([0; 6], |m| m.native.overlay)
+    }
+
     pub fn native_profile(&self) -> [u32; 4] {
         self.media
             .as_ref()
@@ -563,7 +567,7 @@ impl Slot {
             self.native_fault = fault;
             if !m.native.busy() {
                 if self.session.owns(SessionMode::LiveTools) {
-                    self.session.release(true);
+                    self.session.release(fault != 0xe7);
                 }
                 return Err(fault);
             }

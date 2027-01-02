@@ -42,6 +42,7 @@ for name in sustained finite; do
 done
 
 export RUSTFLAGS="--remap-path-prefix=$PWD=/opendac"
+if [[ ${1:-} == --build-only ]]; then exit 0; fi
 export SIGNAL_OVERLAY_DIR="$out"
 cargo test --offline --locked --release --manifest-path "$src/Cargo.toml" \
     --target-dir "$out/host" -- --nocapture

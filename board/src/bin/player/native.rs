@@ -226,6 +226,7 @@ pub struct Player {
 
     wav: bool,
     tool: Option<Signal>,
+    pub(super) overlay: [u32; 6],
 
     rate_hz: u32,
     frames: u32,
@@ -273,6 +274,7 @@ impl Player {
 
             wav: false,
             tool: None,
+            overlay: [0; 6],
 
             rate_hz: 0,
             frames: 0,
@@ -675,15 +677,21 @@ impl Player {
     unsafe fn init_tool(&mut self, signal: Signal) -> Result<(), u8> {
         // SAFETY: arm verified the scratch and idle hardware. LiveTools owns
         // the proved arena and SDMMC1 until the loader closes its reader.
-        match unsafe { Live::init(signal, Self::live_slot()) } {
-            Ok(()) => {
+        let start = timing::ticks();
+        let result = unsafe { Live::init(signal, Self::live_slot()) };
+        self.overlay[3] = timing::elapsed_ticks(start, timing::ticks());
+        match result {
+            Ok(report) => {
+                self.overlay[..3].copy_from_slice(&report);
+                self.overlay[4] = 1;
                 self.tool = Some(signal);
                 Ok(())
             }
             Err(code) => {
                 // Unverified reader retirement keeps the LiveTools session
                 // reserved and prevents a clock transition on this path.
-                if Live::quarantined() {
+                self.overlay[5] = code.into();
+                if code == 0xe7 {
                     self.quarantine(code);
                 }
                 Err(code)
@@ -698,6 +706,7 @@ impl Player {
             #[expect(unsafe_code)]
             unsafe {
                 Live::clear();
+                self.overlay[4] = 0;
             }
         }
     }
