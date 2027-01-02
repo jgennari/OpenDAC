@@ -33,6 +33,15 @@ const SECTOR_BYTES: usize = 512;
 const PRIMARY_SLOT_LBA: u32 = 8192;
 const SIGNAL_STORE_LBA: u32 =
     PRIMARY_SLOT_LBA + (opendac::signal_store::OFFSET / SECTOR_BYTES) as u32;
+const PLAYBACK_STORE_LBA: u32 =
+    PRIMARY_SLOT_LBA + (opendac::playback_store::OFFSET / SECTOR_BYTES) as u32;
+const _: () = {
+    use opendac::{playback_store, signal_store};
+    assert!(signal_store::OFFSET.is_multiple_of(SECTOR_BYTES));
+    assert!(signal_store::BYTES.is_multiple_of(SECTOR_BYTES));
+    assert!(playback_store::OFFSET == signal_store::OFFSET + signal_store::BYTES);
+    assert!(playback_store::BYTES.is_multiple_of(SECTOR_BYTES));
+};
 type Sector = [u8; SECTOR_BYTES];
 const RCA: u32 = 1 << 16;
 const SD_RCA: u32 = 0x1234 << 16;
@@ -91,6 +100,7 @@ pub struct EmmcImage {
 pub(super) struct SignalBacking {
     header: Sector,
     bytes: Box<[u8]>,
+    playback: Option<Box<[u8]>>,
 }
 
 impl SignalBacking {
@@ -98,11 +108,13 @@ impl SignalBacking {
         Self {
             header: *store.header,
             bytes: Box::from(&store.bytes[..]),
+            playback: store.playback.map(|bytes| Box::from(&bytes[..])),
         }
     }
 
     pub(super) fn populate(&self, image: &mut EmmcImage) {
-        let end = SIGNAL_STORE_LBA + (self.bytes.len() / SECTOR_BYTES) as u32;
+        let playback = self.playback.as_deref().unwrap_or_default();
+        let end = PLAYBACK_STORE_LBA + (playback.len() / SECTOR_BYTES) as u32;
         if image.retail
             || image.sectors.contains_key(&PRIMARY_SLOT_LBA)
             || image.sectors.range(SIGNAL_STORE_LBA..end).next().is_some()
@@ -110,7 +122,11 @@ impl SignalBacking {
             return;
         }
         image.store(PRIMARY_SLOT_LBA, self.header);
-        for (lba, sector) in (SIGNAL_STORE_LBA..end).zip(self.bytes.chunks_exact(SECTOR_BYTES)) {
+        let sectors = self
+            .bytes
+            .chunks_exact(SECTOR_BYTES)
+            .chain(playback.chunks_exact(SECTOR_BYTES));
+        for (lba, sector) in (SIGNAL_STORE_LBA..end).zip(sectors) {
             image.store(lba, sector.try_into().unwrap());
         }
     }
@@ -710,6 +726,46 @@ impl Controller {
         }
         self.check_data_fault(1);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn playback_backing_seeds_both_extents_and_preserves_existing_cards() {
+    let header = [0x12; SECTOR_BYTES];
+    let signal = [0x23; opendac::signal_store::BYTES];
+    let mut playback = [0; opendac::playback_store::BYTES];
+    playback[0] = 0x34;
+    playback[opendac::playback_store::BYTES - 1] = 0x45;
+    let backing = SignalBacking::new(super::image::SignalStore {
+        header: &header,
+        bytes: &signal,
+        playback: Some(&playback),
+    });
+    let mut card = EmmcImage::formatted_internal_sd();
+    backing.populate(&mut card);
+    let end = PLAYBACK_STORE_LBA + (playback.len() / SECTOR_BYTES) as u32;
+    assert_eq!(card.read_sector(PRIMARY_SLOT_LBA), Some(header));
+    assert_eq!(
+        card.read_sector(PLAYBACK_STORE_LBA - 1),
+        Some([0x23; SECTOR_BYTES])
+    );
+    for (lba, sector) in (PLAYBACK_STORE_LBA..end).zip(playback.chunks_exact(SECTOR_BYTES)) {
+        assert_eq!(card.read_sector(lba).unwrap().as_slice(), sector);
+    }
+    assert_eq!(card.read_sector(end), Some([0; SECTOR_BYTES]));
+
+    let mut existing = EmmcImage::formatted_internal_sd();
+    existing.store(end - 1, [0x56; SECTOR_BYTES]);
+    backing.populate(&mut existing);
+    assert_eq!(
+        existing.read_sector(PRIMARY_SLOT_LBA),
+        Some([0; SECTOR_BYTES])
+    );
+    assert_eq!(
+        existing.read_sector(SIGNAL_STORE_LBA),
+        Some([0; SECTOR_BYTES])
+    );
+    assert_eq!(existing.read_sector(end - 1), Some([0x56; SECTOR_BYTES]));
 }
 
 #[cfg(test)]

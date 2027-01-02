@@ -2,10 +2,11 @@
 
 use opendac::nano_layout::{
     CAL_RETAINED_BYTES, CAL_RX_BASE, CATALOG_BYTES, CORE_A_EXTENSION_BASE as EXTENSION_BASE,
-    CORE_A_EXTENSION_BYTES, FOREGROUND_BYTES, FOREGROUND_END, FOREGROUND_START, RX_BASE as BASE,
-    RX_BYTES, SLOT_BYTES as SLOT, SLOT_CODE_OFFSET as CODE, SLOT_HEADER_BYTES as HEADER,
-    SLOT_LABEL, STACK_TOP as STACK, VECTORS_BYTES, compatibility,
+    CORE_A_EXTENSION_BYTES, FOREGROUND_BYTES, FOREGROUND_END, FOREGROUND_START,
+    RX_BASE as BASE, RX_BYTES, SLOT_BYTES as SLOT, SLOT_CODE_OFFSET as CODE,
+    SLOT_HEADER_BYTES as HEADER, SLOT_LABEL, STACK_TOP as STACK, VECTORS_BYTES, compatibility,
 };
+use opendac::playback_store::{self, BYTES as PLAYBACK_BYTES, OFFSET as PLAYBACK_OFFSET};
 use opendac::signal_store::{self, BYTES as SIGNAL_BYTES, OFFSET as SIGNAL_OFFSET};
 
 const VECTORS: usize = VECTORS_BYTES as usize;
@@ -36,13 +37,33 @@ pub(super) struct Image<'a> {
 pub(super) struct SignalStore<'a> {
     pub header: &'a [u8; HEADER],
     pub bytes: &'a [u8; SIGNAL_BYTES],
+    pub playback: Option<&'a [u8; PLAYBACK_BYTES]>,
 }
 
 fn signals<'a>(
     rx: &[u8],
     header: Option<&'a [u8]>,
     bytes: Option<&'a [u8]>,
+    playback: Option<&'a [u8]>,
 ) -> Result<Option<SignalStore<'a>>, String> {
+    let playback = match playback {
+        Some(bytes) => {
+            let bytes: &[u8; PLAYBACK_BYTES] = bytes
+                .try_into()
+                .map_err(|_| "invalid playback store size")?;
+            if !playback_store::validate(rx, bytes)? {
+                return Err(".play_store requires a resident descriptor".into());
+            }
+            Some(bytes)
+        }
+        None => {
+            playback_store::validate(rx, &[0; PLAYBACK_BYTES])?;
+            None
+        }
+    };
+    if playback.is_some() && (header.is_none() || bytes.is_none()) {
+        return Err("playback store requires SIG1 and its header".into());
+    }
     match (header, bytes) {
         (Some(header), Some(bytes)) => {
             let header: &[u8; HEADER] = header
@@ -53,7 +74,11 @@ fn signals<'a>(
             if !signal_store::validate(rx, bytes)? {
                 return Err("ELF signal sections have no resident descriptor".into());
             }
-            Ok(Some(SignalStore { header, bytes }))
+            Ok(Some(SignalStore {
+                header,
+                bytes,
+                playback,
+            }))
         }
         (None, None) => {
             signal_store::validate(rx, &[0; SIGNAL_BYTES])?;
@@ -73,7 +98,7 @@ pub(super) fn decode(data: &[u8]) -> Result<Image<'_>, String> {
     if data.starts_with(opendac::player_image::MAGIC) {
         let (rx, companion) = opendac::player_image::decode(data)?;
         vectors(rx, MAX_RX)?;
-        signals(rx, None, None)?;
+        signals(rx, None, None, None)?;
         return Ok(with_companion(rx, companion));
     }
     if data.starts_with(ELF_MAGIC) {
@@ -88,7 +113,7 @@ pub(super) fn decode(data: &[u8]) -> Result<Image<'_>, String> {
     vectors(data, MAX_RX)?;
     Ok(Image {
         rx: data,
-        signals: signals(data, None, None)?,
+        signals: signals(data, None, None, None)?,
         extension: None,
         cal: None,
         foreground_used: None,
@@ -154,6 +179,29 @@ pub(super) fn validate_release_slot(data: &[u8]) -> Result<(), String> {
     opendac::player_image::verify_companion(image.rx, companion).map_err(Into::into)
 }
 
+fn slot_header(name: &[u8], end: usize) -> [u8; HEADER] {
+    let mirror = end.next_multiple_of(0x4000);
+    let mut prefix = [0; HEADER];
+    prefix[..4].copy_from_slice(&[0, 0x20, 1, 1]);
+    prefix[0x10..0x18].copy_from_slice(b"Rockchip");
+    prefix[0x30..0x30 + name.len()].copy_from_slice(name);
+    prefix[0x1f8..HEADER].copy_from_slice(b"RKnanoFW");
+    for (offset, value) in [
+        (0x0c, 0x7654_3210),
+        (0x50, 4),
+        (0x54, HEADER as u32),
+        (0x5c, HEADER as u32),
+        (0x64, HEADER as u32),
+        (0x6c, HEADER as u32),
+        (0x70, (end - HEADER) as u32),
+        (0x19c, 1),
+        (0x1f4, mirror as u32),
+    ] {
+        prefix[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    prefix
+}
+
 fn candidate(data: &[u8]) -> Result<Image<'_>, String> {
     if data.len() != SLOT {
         return Err("invalid Nano slot size".into());
@@ -199,20 +247,8 @@ fn candidate(data: &[u8]) -> Result<Image<'_>, String> {
     let end = rx_end + companion_size;
     let mirror = end.next_multiple_of(0x4000);
     let mut prefix = [0; CODE];
-    prefix[..4].copy_from_slice(&[0, 0x20, 1, 1]);
-    prefix[0x10..0x18].copy_from_slice(b"Rockchip");
-    prefix[0x30..0x30 + name.len()].copy_from_slice(name);
-    prefix[0x1f8..HEADER].copy_from_slice(b"RKnanoFW");
+    prefix[..HEADER].copy_from_slice(&slot_header(name, end));
     for (offset, value) in [
-        (0x0c, 0x7654_3210),
-        (0x50, 4),
-        (0x54, HEADER as u32),
-        (0x5c, HEADER as u32),
-        (0x64, HEADER as u32),
-        (0x6c, HEADER as u32),
-        (0x70, (end - HEADER) as u32),
-        (0x19c, 1),
-        (0x1f4, mirror as u32),
         (0x200, BASE),
         (0x204, count),
         (0x208, BASE + (CODE - HEADER) as u32),
@@ -237,25 +273,32 @@ fn candidate(data: &[u8]) -> Result<Image<'_>, String> {
             prefix[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         }
     }
-    let (padding, store) = data.split_at(SIGNAL_OFFSET);
-    let (store, tail) = store.split_at(SIGNAL_BYTES);
+    let signal = &data[SIGNAL_OFFSET..SIGNAL_OFFSET + SIGNAL_BYTES];
+    let playback = &data[PLAYBACK_OFFSET..PLAYBACK_OFFSET + PLAYBACK_BYTES];
     if data[..CODE] != prefix
         || data[mirror..mirror + HEADER] != prefix[..HEADER]
         || data[CODE + size..rx_end].iter().any(|&byte| byte != 0)
         || data[end..mirror].iter().any(|&byte| byte != 0)
-        || padding[mirror + HEADER..]
+        || data[mirror + HEADER..SIGNAL_OFFSET]
             .iter()
-            .chain(tail)
+            .chain(&data[SIGNAL_OFFSET + SIGNAL_BYTES..PLAYBACK_OFFSET])
+            .chain(&data[PLAYBACK_OFFSET + PLAYBACK_BYTES..])
             .any(|&byte| byte != 0)
-        || (!player_slot && store.iter().any(|&byte| byte != 0))
+        || (!player_slot && signal.iter().any(|&byte| byte != 0))
     {
         return Err("noncanonical Nano slot layout".into());
     }
+    let has_signal = signal_store::validate(payload, signal)?;
+    let has_playback = playback_store::validate(payload, playback)?;
+    if has_playback && (!has_signal || !player_slot || companion_size != COMPANION_BYTES) {
+        return Err("playback store requires SIG1 and a full split companion".into());
+    }
     let mut image = with_companion(payload, &data[rx_end..end]);
-    if signal_store::validate(payload, store)? {
+    if has_signal {
         image.signals = Some(SignalStore {
             header: data[..HEADER].try_into().unwrap(),
-            bytes: store.try_into().unwrap(),
+            bytes: signal.try_into().unwrap(),
+            playback: has_playback.then(|| playback.try_into().unwrap()),
         });
     }
     Ok(image)
@@ -366,7 +409,7 @@ fn elf(data: &[u8]) -> Result<Image<'_>, String> {
         }
         return Ok(Image {
             rx: payload,
-            signals: signals(payload, None, None)?,
+            signals: signals(payload, None, None, None)?,
             extension: None,
             cal: None,
             foreground_used: None,
@@ -443,6 +486,7 @@ fn elf_metadata<'a>(
     let mut named_extension = false;
     let mut signal_header = None;
     let mut signal_bytes = None;
+    let mut playback_bytes = None;
     if shstr != 0 {
         let sh = headers.clone().nth(shstr).unwrap();
         if word(sh, 4)? != 3 {
@@ -452,14 +496,17 @@ fn elf_metadata<'a>(
         for sh in headers.clone().skip(1) {
             let name = string_at(names, word(sh, 0)?)?;
             match name {
-                b".sig_header" | b".sig_store" => {
-                    let section = if name == b".sig_header" {
-                        &mut signal_header
-                    } else {
-                        &mut signal_bytes
+                b".sig_header" | b".sig_store" | b".play_store" => {
+                    let section = match name {
+                        b".sig_header" => &mut signal_header,
+                        b".sig_store" => &mut signal_bytes,
+                        _ => &mut playback_bytes,
                     };
                     if section.is_some() || word(sh, 4)? != 1 || word(sh, 8)? & 2 != 0 {
-                        return Err("expected unique nonallocated signal PROGBITS sections".into());
+                        return Err(
+                            "expected unique nonallocated module store PROGBITS sections"
+                                .into(),
+                        );
                     }
                     let file = word(sh, 16)? as usize;
                     let bytes = section_data(data, sh)?;
@@ -468,7 +515,7 @@ fn elf_metadata<'a>(
                     if overlaps(rx_offset, rx.len())
                         || extension.is_some_and(|(offset, ext)| overlaps(offset, ext.len()))
                     {
-                        return Err("signal section overlaps an ELF RX load".into());
+                        return Err("module store section overlaps an ELF RX load".into());
                     }
                     *section = Some(bytes);
                 }
@@ -507,7 +554,16 @@ fn elf_metadata<'a>(
         }
     }
 
-    let signals = signals(rx, signal_header, signal_bytes)?;
+    let signals = signals(rx, signal_header, signal_bytes, playback_bytes)?;
+    if playback_bytes.is_some() {
+        let end = (CODE + MAX_RX).next_multiple_of(4) + COMPANION_BYTES;
+        if extension.is_none() {
+            return Err("playback store requires a full split companion".into());
+        }
+        if signal_header != Some(slot_header(SLOT_LABEL.as_bytes(), end).as_slice()) {
+            return Err("playback store requires the canonical .sig_header".into());
+        }
+    }
 
     let names: [&[u8]; 15] = [
         b"__cal_module_load",
@@ -970,7 +1026,7 @@ mod tests {
         let rx_len = (elf.len() - 0x80) as u32;
         put(&mut elf, 52 + 16, rx_len);
         put(&mut elf, 52 + 20, rx_len);
-        let names = b"\0.shstrtab\0.sig_header\0.sig_store\0";
+        let names = b"\0.shstrtab\0.sig_header\0.sig_store\0.play_store\0";
         let names_offset = elf.len();
         elf.extend(names);
         let header_offset = elf.len();
@@ -1067,7 +1123,9 @@ mod tests {
         for offset in [
             marker,
             SIGNAL_OFFSET - 1,
-            SIGNAL_OFFSET + SIGNAL_BYTES,
+            PLAYBACK_OFFSET,
+            PLAYBACK_OFFSET + PLAYBACK_BYTES - 1,
+            PLAYBACK_OFFSET + PLAYBACK_BYTES,
             SIGNAL_OFFSET + 519,
             SIGNAL_OFFSET + SIGNAL_BYTES - 1,
         ] {
@@ -1078,6 +1136,40 @@ mod tests {
             );
             slot[offset] ^= 1;
         }
+    }
+
+    #[test]
+    fn rejects_unpaired_playback_elf_section() {
+        let (metadata, store) = signal_fixture();
+        let header = [0; HEADER];
+        let (mut elf, _, sig_section) = signal_elf(&metadata, &header, &store);
+        let play_section = elf.len();
+        let store_offset = play_section + SHDR;
+        put(&mut elf, 46, 5 << 16 | SHDR as u32);
+        elf.resize(store_offset + PLAYBACK_BYTES, 0);
+        put(&mut elf, play_section, 34); // .play_store in the section names.
+        put(&mut elf, play_section + 4, 1);
+        put(&mut elf, play_section + 16, store_offset as u32);
+        put(&mut elf, play_section + 20, PLAYBACK_BYTES as u32);
+
+        assert_eq!(
+            decode(&elf).err().unwrap(),
+            ".play_store requires a resident descriptor"
+        );
+        elf[store_offset] = 1;
+        assert!(decode(&elf).is_err());
+        elf[store_offset] = 0;
+        put(&mut elf, play_section + 16, 0x80);
+        assert_eq!(
+            decode(&elf).err().unwrap(),
+            "module store section overlaps an ELF RX load"
+        );
+        put(&mut elf, play_section + 16, store_offset as u32);
+        put(&mut elf, sig_section, 34);
+        assert_eq!(
+            decode(&elf).err().unwrap(),
+            "expected unique nonallocated module store PROGBITS sections"
+        );
     }
 
     #[test]

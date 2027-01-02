@@ -2,10 +2,11 @@
 
 use crate::elf::{EM_ARM, ET_EXEC, Elf, SHF_ALLOC, SHF_WRITE, SHN_ABS, SHT_NOBITS, SHT_SYMTAB};
 use crate::sha256::digest;
+use crate::split::Stores;
 use crate::util::{absolute_lexical, read_bounded, root_dir};
 
 use opendac::nano_layout::{self as layout, compatibility};
-use opendac::signal_store;
+use opendac::{playback_store, signal_store};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -124,9 +125,9 @@ pub fn pack(rx: &[u8], profile: &str) -> Result<Vec<u8>, String> {
 
 /// Pack a player ELF, requiring its bound companion.
 pub fn pack_elf(raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
-    let (rx, store) = elf_rx_with_store(raw, profile)?;
+    let (rx, stores) = elf_rx_with_stores(raw, profile)?;
     match crate::split::module(raw)? {
-        Some(module) => pack_split(&rx, &module, store, profile),
+        Some(module) => pack_split(&rx, &module, stores, profile),
         None => Err("missing split decoder".into()),
     }
 }
@@ -137,13 +138,14 @@ pub(crate) const SPLIT_DESTINATION: u32 = layout::COMPANION_BASE;
 const _: () = {
     let end = CODE + layout::RX_BYTES as usize + layout::COMPANION_BYTES as usize;
     assert!(end.next_multiple_of(0x4000) + TABLE <= signal_store::OFFSET);
-    assert!(signal_store::OFFSET + signal_store::BYTES <= SLOT);
+    assert!(signal_store::OFFSET + signal_store::BYTES == playback_store::OFFSET);
+    assert!(playback_store::OFFSET + playback_store::BYTES <= SLOT);
 };
 
 fn pack_split(
     rx: &[u8],
     companion: &[u8],
-    store: Option<&[u8]>,
+    stores: Stores<'_>,
     profile: &str,
 ) -> Result<Vec<u8>, String> {
     require(
@@ -152,10 +154,19 @@ fn pack_split(
             && companion.len() <= layout::COMPANION_BYTES as usize,
         "invalid split player profile or companion size",
     )?;
+    require(
+        stores.playback.is_none()
+            || (stores.signal.is_some() && companion.len() == layout::COMPANION_BYTES as usize),
+        "playback store requires SIG1 and a full split companion",
+    )?;
     let mut slot = canonical_slot(rx, profile, layout::SLOT_LABEL, Some(companion))?;
-    if let Some(store) = store {
-        slot[signal_store::OFFSET..signal_store::OFFSET + signal_store::BYTES]
-            .copy_from_slice(store);
+    for (offset, store) in [
+        (signal_store::OFFSET, stores.signal),
+        (playback_store::OFFSET, stores.playback),
+    ] {
+        if let Some(store) = store {
+            slot[offset..offset + store.len()].copy_from_slice(store);
+        }
     }
     Ok(slot)
 }
@@ -270,7 +281,7 @@ pub fn layout(slot: &[u8], expected_count: u32) -> Result<(Vec<u8>, u32), String
 
 pub fn unpack(slot: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     let (rx, _) = layout(slot, 1)?;
-    signal_store::validate(&rx, slot_signal_store(slot))?;
+    slot_stores(slot, &rx)?;
     let historical_label;
     let expected_label = if profile == PLAYER_PROFILE {
         layout::SLOT_LABEL
@@ -308,13 +319,13 @@ pub(crate) fn player_markers(elf: &Elf<'_>) -> Result<[&'static str; 3], String>
 }
 
 pub fn elf_rx(raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
-    elf_rx_with_store(raw, profile).map(|(rx, _)| rx)
+    elf_rx_with_stores(raw, profile).map(|(rx, _)| rx)
 }
 
-fn elf_rx_with_store<'a>(
+fn elf_rx_with_stores<'a>(
     raw: &'a [u8],
     profile: &str,
-) -> Result<(Vec<u8>, Option<&'a [u8]>), String> {
+) -> Result<(Vec<u8>, Stores<'a>), String> {
     let limit = image_limit(profile)?;
     let elf = Elf::parse(raw)?;
     require(
@@ -425,12 +436,12 @@ fn elf_rx_with_store<'a>(
         tags.get(&6) == Some(&10) && tags.get(&7) == Some(&77) && tags.get(&9) == Some(&2),
         "expected Armv7-M Thumb-2",
     )?;
-    let store = crate::split::signal_store(&elf, rx)?;
+    let stores = crate::split::stores(&elf, rx)?;
     require(
-        store.is_none() || (profile == PLAYER_PROFILE && extension.is_some()),
+        stores.signal.is_none() || (profile == PLAYER_PROFILE && extension.is_some()),
         "signal store requires a standard split player ELF",
     )?;
-    Ok((rx.to_vec(), store))
+    Ok((rx.to_vec(), stores))
 }
 
 impl<'a> Elf<'a> {
@@ -443,8 +454,8 @@ use crate::elf::Section;
 
 pub fn verify(slot: &[u8], raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     if let Some(companion) = crate::split::module(raw)? {
-        let (rx, store) = elf_rx_with_store(raw, profile)?;
-        verify_split_slot(slot, &rx, &companion, store, profile)?;
+        let (rx, stores) = elf_rx_with_stores(raw, profile)?;
+        verify_split_slot(slot, &rx, &companion, stores, profile)?;
         return Ok(rx);
     }
     let rx = unpack(slot, profile)?;
@@ -452,8 +463,14 @@ pub fn verify(slot: &[u8], raw: &[u8], profile: &str) -> Result<Vec<u8>, String>
     Ok(rx)
 }
 
-fn slot_signal_store(slot: &[u8]) -> &[u8] {
-    &slot[signal_store::OFFSET..signal_store::OFFSET + signal_store::BYTES]
+fn slot_stores<'a>(slot: &'a [u8], rx: &[u8]) -> Result<Stores<'a>, String> {
+    let signal = &slot[signal_store::OFFSET..signal_store::OFFSET + signal_store::BYTES];
+    let playback =
+        &slot[playback_store::OFFSET..playback_store::OFFSET + playback_store::BYTES];
+    Ok(Stores {
+        signal: signal_store::validate(rx, signal)?.then_some(signal),
+        playback: playback_store::validate(rx, playback)?.then_some(playback),
+    })
 }
 
 /// Verify the canonical release slot and its resident seals without an ELF.
@@ -463,10 +480,9 @@ pub fn verify_player_slot(slot: &[u8]) -> Result<(), String> {
     let companion_start = rx_end.next_multiple_of(4);
     let rx = &slot[CODE..rx_end];
     let companion = &slot[companion_start..companion_start + layout::COMPANION_BYTES as usize];
-    let store = slot_signal_store(slot);
-    let has_store = signal_store::validate(rx, store)?;
+    let stores = slot_stores(slot, rx)?;
     require(
-        pack_split(rx, companion, has_store.then_some(store), PLAYER_PROFILE)? == slot,
+        pack_split(rx, companion, stores, PLAYER_PROFILE)? == slot,
         "noncanonical split player slot",
     )?;
     opendac::player_image::verify_companion(rx, companion)?;
@@ -477,14 +493,14 @@ fn verify_split_slot(
     slot: &[u8],
     rx: &[u8],
     companion: &[u8],
-    store: Option<&[u8]>,
+    stores: Stores<'_>,
     profile: &str,
 ) -> Result<(), String> {
     require(slot.len() == SLOT, "wrong slot size")?;
     // The canonical comparison covers even bytes the saved Loader ignores,
     // including unused descriptors, padding, and bytes beyond the mirror.
     require(
-        pack_split(rx, companion, store, profile)? == slot,
+        pack_split(rx, companion, stores, profile)? == slot,
         "noncanonical split player slot or payload differs from ELF",
     )
 }
@@ -755,9 +771,18 @@ mod split_slot_tests {
             layout::COMPANION_CHECKSUM_OFFSET as usize,
             companion_seal,
         );
-        let legacy = pack_split(&rx, &companion, None, PLAYER_PROFILE).unwrap();
+        let legacy = pack_split(&rx, &companion, Stores::default(), PLAYER_PROFILE).unwrap();
         verify_player_slot(&legacy).unwrap();
         assert_eq!(&legacy[..TABLE], &signal_header());
+        let playback = [0; playback_store::BYTES];
+        let without_sig1 = Stores {
+            signal: None,
+            playback: Some(&playback),
+        };
+        assert_eq!(
+            pack_split(&rx, &companion, without_sig1, PLAYER_PROFILE).unwrap_err(),
+            "playback store requires SIG1 and a full split companion",
+        );
 
         const MARKER: usize = VECTORS_SIZE + 16;
         const LEN: usize = 36;
@@ -778,11 +803,20 @@ mod split_slot_tests {
         }
         assert_eq!(signal_store::validate(&rx, &store), Ok(true));
         assert!(
-            verify_player_slot(&pack_split(&rx, &companion, None, PLAYER_PROFILE).unwrap())
-                .is_err()
+            verify_player_slot(
+                &pack_split(&rx, &companion, Stores::default(), PLAYER_PROFILE).unwrap()
+            )
+            .is_err()
         );
-        let mut slot = pack_split(&rx, &companion, Some(&store), PLAYER_PROFILE).unwrap();
-        assert_eq!(slot_signal_store(&slot), &store);
+        let stores = Stores {
+            signal: Some(&store),
+            playback: None,
+        };
+        let mut slot = pack_split(&rx, &companion, stores, PLAYER_PROFILE).unwrap();
+        assert_eq!(
+            slot_stores(&slot, &rx).unwrap().signal,
+            Some(store.as_slice())
+        );
         assert_eq!(&slot[..TABLE], &signal_header());
         let (_, mirror) = layout(&slot, 2).unwrap();
         assert_eq!(
@@ -790,7 +824,7 @@ mod split_slot_tests {
             &signal_header()
         );
         verify_player_slot(&slot).unwrap();
-        verify_split_slot(&slot, &rx, &companion, Some(&store), PLAYER_PROFILE).unwrap();
+        verify_split_slot(&slot, &rx, &companion, stores, PLAYER_PROFILE).unwrap();
 
         for offset in [
             CODE + MARKER,
@@ -799,16 +833,16 @@ mod split_slot_tests {
             signal_store::OFFSET + LEN - 1,
             signal_store::OFFSET + LEN,
             signal_store::OFFSET + 16384 + LEN - 1,
-            signal_store::OFFSET + signal_store::BYTES,
+            playback_store::OFFSET,
+            playback_store::OFFSET + playback_store::BYTES - 1,
+            playback_store::OFFSET + playback_store::BYTES,
         ] {
             slot[offset] ^= 1;
             assert!(
                 verify_player_slot(&slot).is_err(),
                 "accepted mutation at {offset:#x}"
             );
-            assert!(
-                verify_split_slot(&slot, &rx, &companion, Some(&store), PLAYER_PROFILE).is_err()
-            );
+            assert!(verify_split_slot(&slot, &rx, &companion, stores, PLAYER_PROFILE).is_err());
             slot[offset] ^= 1;
         }
     }
@@ -821,7 +855,8 @@ mod split_slot_tests {
         for size in [4, 39_380, layout::COMPANION_BYTES as usize] {
             let companion = vec![0xa5; size];
             let unified = pack(&rx, PLAYER_PROFILE).unwrap();
-            let mut slot = pack_split(&rx, &companion, None, PLAYER_PROFILE).unwrap();
+            let mut slot =
+                pack_split(&rx, &companion, Stores::default(), PLAYER_PROFILE).unwrap();
             let source = CODE + rx.len();
             let padded = size.next_multiple_of(SECTOR_BYTES);
             let end = source + padded;
@@ -837,8 +872,12 @@ mod split_slot_tests {
             assert!(slot[source + size..mirror].iter().all(|&b| b == 0));
             assert_eq!(slot[..TABLE], slot[mirror..mirror + TABLE]);
             assert!(unpack(&slot, PLAYER_PROFILE).is_err());
-            assert!(verify_split_slot(&unified, &rx, &companion, None, PLAYER_PROFILE).is_err());
-            verify_split_slot(&slot, &rx, &companion, None, PLAYER_PROFILE).unwrap();
+            assert!(
+                verify_split_slot(&unified, &rx, &companion, Stores::default(), PLAYER_PROFILE)
+                    .is_err()
+            );
+            verify_split_slot(&slot, &rx, &companion, Stores::default(), PLAYER_PROFILE)
+                .unwrap();
 
             for offset in [
                 0x70,
@@ -863,14 +902,21 @@ mod split_slot_tests {
             ] {
                 slot[offset] ^= 1;
                 assert!(
-                    verify_split_slot(&slot, &rx, &companion, None, PLAYER_PROFILE).is_err(),
+                    verify_split_slot(
+                        &slot,
+                        &rx,
+                        &companion,
+                        Stores::default(),
+                        PLAYER_PROFILE
+                    )
+                    .is_err(),
                     "accepted mutation at {offset:#x}",
                 );
                 slot[offset] ^= 1;
             }
         }
-        assert!(pack_split(&rx, &[], None, PLAYER_PROFILE).is_err());
+        assert!(pack_split(&rx, &[], Stores::default(), PLAYER_PROFILE).is_err());
         let too_large = vec![0; layout::COMPANION_BYTES as usize + 1];
-        assert!(pack_split(&rx, &too_large, None, PLAYER_PROFILE).is_err());
+        assert!(pack_split(&rx, &too_large, Stores::default(), PLAYER_PROFILE).is_err());
     }
 }

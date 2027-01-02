@@ -9,7 +9,7 @@ use opendac::nano_layout::{
     COMPANION_BYTES, COMPANION_CHECKSUM_OFFSET, COMPANION_END, CORE_A_EXTENSION_BASE,
     CORE_A_EXTENSION_BYTES, RX_BASE,
 };
-use opendac::signal_store;
+use opendac::{playback_store, signal_store};
 use std::fmt::Write;
 
 const ABI: [&str; 5] = [
@@ -112,15 +112,55 @@ pub(crate) fn extension<'a>(
     Ok(Some((section, load)))
 }
 
-/// Read host-only signal bytes and check their binding to the resident image.
-pub(crate) fn signal_store<'a>(elf: &Elf<'a>, rx: &[u8]) -> Result<Option<&'a [u8]>, String> {
-    let mut sections = elf.sections.iter().filter(|s| s.name == ".sig_store");
-    let Some(section) = sections.next() else {
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Stores<'a> {
+    pub signal: Option<&'a [u8]>,
+    pub playback: Option<&'a [u8]>,
+}
+
+pub(crate) fn stores<'a>(elf: &Elf<'a>, rx: &[u8]) -> Result<Stores<'a>, String> {
+    let signal =
+        bound_store::<{ signal_store::BYTES }>(elf, rx, ".sig_store", signal_store::validate)?;
+    let playback = bound_store::<{ playback_store::BYTES }>(
+        elf,
+        rx,
+        ".play_store",
+        playback_store::validate,
+    )?;
+    if playback.is_some() {
+        require(signal.is_some(), "playback store requires SIG1")?;
+        let header = store_section(elf, ".sig_header", crate::nano::TABLE)?;
         require(
-            !signal_store::validate(rx, &[0; signal_store::BYTES])
-                .map_err(|reason| format!("ELF without .sig_store: {reason}"))?,
-            "missing .sig_store section",
+            header == Some(crate::nano::signal_header().as_slice()),
+            "playback store requires the canonical .sig_header",
         )?;
+    }
+    Ok(Stores { signal, playback })
+}
+
+fn bound_store<'a, const BYTES: usize>(
+    elf: &Elf<'a>,
+    rx: &[u8],
+    name: &str,
+    validate: fn(&[u8], &[u8]) -> Result<bool, &'static str>,
+) -> Result<Option<&'a [u8]>, String> {
+    let store = store_section(elf, name, BYTES)?;
+    let present = validate(rx, store.unwrap_or(&[0; BYTES]))
+        .map_err(|reason| format!("ELF {name}: {reason}"))?;
+    require(
+        present == store.is_some(),
+        &format!("unpaired {name} section"),
+    )?;
+    Ok(store)
+}
+
+fn store_section<'a>(
+    elf: &Elf<'a>,
+    name: &str,
+    size: usize,
+) -> Result<Option<&'a [u8]>, String> {
+    let mut sections = elf.sections.iter().filter(|s| s.name == name);
+    let Some(section) = sections.next() else {
         return Ok(None);
     };
     let start = u64::from(section.offset);
@@ -129,7 +169,7 @@ pub(crate) fn signal_store<'a>(elf: &Elf<'a>, rx: &[u8]) -> Result<Option<&'a [u
         sections.next().is_none()
             && section.flags & SHF_ALLOC == 0
             && section.kind == 1
-            && section.size as usize == signal_store::BYTES
+            && section.size as usize == size
             && !elf.segments.iter().any(|s| {
                 let load_start = u64::from(s.offset);
                 s.kind == PT_LOAD
@@ -137,14 +177,9 @@ pub(crate) fn signal_store<'a>(elf: &Elf<'a>, rx: &[u8]) -> Result<Option<&'a [u
                     && start < load_start + u64::from(s.filesz)
                     && load_start < end
             }),
-        "invalid .sig_store section",
+        &format!("invalid {name} section"),
     )?;
-    let store = elf.section_slice(section)?;
-    require(
-        signal_store::validate(rx, store)?,
-        ".sig_store section requires the resident marker",
-    )?;
-    Ok(Some(store))
+    Ok(Some(elf.section_slice(section)?))
 }
 
 struct Companion {
@@ -421,10 +456,15 @@ mod tests {
         let candidate = crate::nano::pack_elf(&raw, crate::nano::PLAYER_PROFILE).unwrap();
         crate::nano::verify(&candidate, &raw, crate::nano::PLAYER_PROFILE).unwrap();
         let rx = crate::nano::elf_rx(&raw, crate::nano::PLAYER_PROFILE).unwrap();
-        if let Some(section) = elf.section_by_name(".sig_store") {
-            let offset = signal_store::OFFSET;
+        for (name, offset, size) in [
+            (".sig_store", signal_store::OFFSET, signal_store::BYTES),
+            (".play_store", playback_store::OFFSET, playback_store::BYTES),
+        ] {
+            let Some(section) = elf.section_by_name(name) else {
+                continue;
+            };
             let store = elf.section_slice(section).unwrap();
-            assert_eq!(&candidate[offset..offset + signal_store::BYTES], store);
+            assert_eq!(&candidate[offset..offset + size], store);
             for at in [
                 section.header_offset,
                 section.header_offset + 8,
