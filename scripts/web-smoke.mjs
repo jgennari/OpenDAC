@@ -187,6 +187,7 @@ async function smoke(page, url, errors) {
     assert.equal(await nav.getByRole('link', { name: 'GitHub' }).getAttribute('href'),
         'https://github.com/jgennari/OpenDAC');
     await checkEmulatorControls(page, canvas);
+    await checkFirmwareSelect(page);
     assert.equal(await page.locator('#firmware-release-error').textContent(), '');
     if (release) {
         await waitFor(`automatic firmware boot for ${release}`,
@@ -257,6 +258,40 @@ async function smokeInstallerOnEdge(page, url) {
     await page.keyboard.press('Escape');
     await tooltip.waitFor({ state: 'hidden' });
     console.log('PASS: Disabled Edge installer, tooltip, keyboard navigation and narrow header');
+}
+
+async function checkFirmwareSelect(page) {
+    const select = page.getByRole('combobox', { name: 'Firmware version' });
+    assert.ok(await select.isVisible(), 'The firmware selector should be visible');
+    const style = () => select.evaluate(element => {
+        const { appearance, backgroundImage, backgroundPositionX, backgroundSize, paddingRight, textOverflow } =
+            getComputedStyle(element);
+        const { left, right } = element.getBoundingClientRect();
+        const controls = element.closest('.firmware-controls').getBoundingClientRect();
+        return {
+            appearance, backgroundImage, backgroundPositionX, backgroundSize, paddingRight, textOverflow,
+            fits: left >= controls.left && right <= controls.right,
+        };
+    });
+
+    const regular = await style();
+    assert.equal(regular.appearance, 'none');
+    assert.match(regular.backgroundImage, /^url\("data:image\/svg\+xml,/);
+    assert.match(regular.backgroundPositionX, /^(right 12px|calc\(100% - 12px\))$/);
+    assert.match(regular.backgroundSize, /^12px(?: auto)?$/);
+    assert.equal(regular.paddingRight, '32px');
+    assert.equal(regular.textOverflow, 'ellipsis');
+    assert.ok(regular.fits, 'The firmware selector should fit inside its controls');
+
+    await page.emulateMedia({ forcedColors: 'active' });
+    try {
+        const forced = await style();
+        assert.equal(forced.appearance, 'auto', 'Forced colors should restore the native chevron');
+        assert.equal(forced.backgroundImage, 'none');
+        assert.ok(forced.fits, 'The firmware selector should fit in forced colors');
+    } finally {
+        await page.emulateMedia({ forcedColors: null });
+    }
 }
 
 async function checkEmulatorControls(page, canvas) {
