@@ -426,6 +426,21 @@ fn linked_tools_overlay() {
     assert!(nano.drain_wire().iter().all(|&v| v == 0));
     assert!(window(&mut nano).iter().all(|&b| b == 0));
 
+    // Verified retirement allows a clean retry after restoring the media.
+    let mut card = nano.take_emmc().unwrap();
+    sector[14] ^= 1;
+    card.store(8192 + 4097, sector);
+    nano.attach_emmc_raw(card);
+    control_input(&mut nano, &mut seq, Event::Play);
+    nano.run(16_000_000).unwrap();
+    assert_eq!(owner(&mut nano), 5);
+    assert!(nano.codec_unmuted());
+    assert!(window(&mut nano) == expected);
+    control_input(&mut nano, &mut seq, Event::Back);
+    nano.run(16_000_000).unwrap();
+    audio_retired(&mut nano);
+    assert!(window(&mut nano).iter().all(|&b| b == 0));
+
     let peaks = nano.stack_watermarks().unwrap();
     println!("Tools restart: {peaks:?}");
     use opendac_xtask::metrics::{MIN_STACK_FREE_BYTES, MSP_BYTES, PSP_BYTES};

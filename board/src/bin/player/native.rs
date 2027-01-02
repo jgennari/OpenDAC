@@ -396,6 +396,10 @@ impl Player {
         Ok(())
     }
 
+    pub(super) fn failed(&self) -> bool {
+        self.fault_code != 0
+    }
+
     pub fn busy(&self) -> bool {
         matches!(
             self.phase,
@@ -1173,7 +1177,6 @@ impl Player {
     }
 
     fn close(&mut self) -> Result<(), u8> {
-        self.retire_tool();
         if let Some(worker) = self.worker.as_mut() {
             worker.client().request_stop();
         }
@@ -1226,6 +1229,7 @@ impl Player {
             Renderer::Retired(render.peq.report(self.output_profile, render.underflows()));
         self.output = None;
         self.source = None;
+        self.retire_tool();
 
         {
             self.wav = false;

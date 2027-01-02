@@ -119,7 +119,9 @@ impl Tools {
         self.active = false;
         self.pending = None;
         self.stop = false;
-        self.ready &= fault == 0;
+        // A rejected module with verified storage retirement never armed
+        // audio. Allow another selection. Keep hardware faults latched.
+        self.ready &= matches!(fault, 0 | 0xe1..=0xe6 | 0xe8);
         if signal == Signal::BenchTest && frames == signal.frames() && fault == 0 {
             self.ui
                 .set_bench_elapsed(opendac::signal::BENCH_DURATION_MS);
@@ -143,8 +145,10 @@ impl Tools {
     #[cfg(target_os = "none")]
     pub fn native_audio(&mut self, stop: bool, capture: &mut dyn FnMut()) {
         if self.active {
-            self.slot
-                .native_tool_audio(&self.ui, self.pending.unwrap(), stop, capture);
+            // Latch faults immediately, including while shutdown is still timed.
+            self.ready &=
+                self.slot
+                    .native_tool_audio(&self.ui, self.pending.unwrap(), stop, capture);
         } else {
             self.slot.native_audio(&self.ui, stop);
         }

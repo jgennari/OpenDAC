@@ -594,7 +594,7 @@ impl Slot {
         signal: opendac::signal::Signal,
         stop: bool,
         capture: &mut dyn FnMut(),
-    ) {
+    ) -> bool {
         let m = self.media.as_mut().unwrap();
         m.native.service_tool(
             signal,
@@ -604,6 +604,7 @@ impl Slot {
             capture,
         );
         m.native.storage_idle();
+        !m.native.failed()
     }
 
     #[inline(never)]
