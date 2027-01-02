@@ -9,6 +9,7 @@ use opendac::nano_layout::{
     COMPANION_BYTES, COMPANION_CHECKSUM_OFFSET, COMPANION_END, CORE_A_EXTENSION_BASE,
     CORE_A_EXTENSION_BYTES, RX_BASE,
 };
+use opendac::signal_store;
 use std::fmt::Write;
 
 const ABI: [&str; 5] = [
@@ -109,6 +110,41 @@ pub(crate) fn extension<'a>(
         "invalid Core A RX extension",
     )?;
     Ok(Some((section, load)))
+}
+
+/// Read host-only signal bytes and check their binding to the resident image.
+pub(crate) fn signal_store<'a>(elf: &Elf<'a>, rx: &[u8]) -> Result<Option<&'a [u8]>, String> {
+    let mut sections = elf.sections.iter().filter(|s| s.name == ".sig_store");
+    let Some(section) = sections.next() else {
+        require(
+            !signal_store::validate(rx, &[0; signal_store::BYTES])
+                .map_err(|reason| format!("ELF without .sig_store: {reason}"))?,
+            "missing .sig_store section",
+        )?;
+        return Ok(None);
+    };
+    let start = u64::from(section.offset);
+    let end = start + u64::from(section.size);
+    require(
+        sections.next().is_none()
+            && section.flags & SHF_ALLOC == 0
+            && section.kind == 1
+            && section.size as usize == signal_store::BYTES
+            && !elf.segments.iter().any(|s| {
+                let load_start = u64::from(s.offset);
+                s.kind == PT_LOAD
+                    && s.filesz != 0
+                    && start < load_start + u64::from(s.filesz)
+                    && load_start < end
+            }),
+        "invalid .sig_store section",
+    )?;
+    let store = elf.section_slice(section)?;
+    require(
+        signal_store::validate(rx, store)?,
+        ".sig_store section requires the resident marker",
+    )?;
+    Ok(Some(store))
 }
 
 struct Companion {
@@ -385,6 +421,26 @@ mod tests {
         let candidate = crate::nano::pack_elf(&raw, crate::nano::PLAYER_PROFILE).unwrap();
         crate::nano::verify(&candidate, &raw, crate::nano::PLAYER_PROFILE).unwrap();
         let rx = crate::nano::elf_rx(&raw, crate::nano::PLAYER_PROFILE).unwrap();
+        if let Some(section) = elf.section_by_name(".sig_store") {
+            let offset = signal_store::OFFSET;
+            let store = elf.section_slice(section).unwrap();
+            assert_eq!(&candidate[offset..offset + signal_store::BYTES], store);
+            for at in [
+                section.header_offset,
+                section.header_offset + 8,
+                section.offset as usize,
+            ] {
+                let mut bad = raw.clone();
+                if at == section.header_offset + 8 {
+                    bad[at] |= SHF_ALLOC as u8;
+                } else {
+                    bad[at] ^= 1;
+                }
+                assert!(
+                    crate::nano::verify(&candidate, &bad, crate::nano::PLAYER_PROFILE).is_err()
+                );
+            }
+        }
         let companion = module(&raw).unwrap().unwrap();
         let header = opendac::player_image::header(&rx, &companion).unwrap();
         let bin = [header.as_slice(), &rx, &companion].concat();
