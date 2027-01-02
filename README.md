@@ -138,7 +138,7 @@ cargo run --locked -p opendac-sim -- --firmware player.bin --sd "$HOME/Music"
 
 ### Firmware
 
-The [v1.2.0 dynamic architecture plan](docs/development/120-dynamic.md) tracks the migration from resident code to demand-loaded modules and its verification gates.
+The [v1.2.0 dynamic architecture guide](docs/development/120-dynamic.md) covers the two demand-loaded Signal Tools modules, their lifecycle, build and verification. Use Rust 1.96.0 with llvm-tools-preview, the Thumb target and Node 24 for the standard player. Build with `./scripts/with-mp3-toolchain.sh ./scripts/player.sh build` before linting split-player.
 
 Read the [v1.1.0 memory planning guide](docs/development/110-kernel.md) before changing firmware placement. The standard player keeps both Core A regions resident. After building a distribution, run `./scripts/slot-overlay.sh` with Node 24 to test [runtime module loading](experiments/slot-overlay/README.md) on Virtual Nano. The experimental kernel is simulator-only. Run `./scripts/signal-overlay.sh` for the standalone [Signal Tools ABI and sample comparisons](experiments/signal-overlay/README.md).
 

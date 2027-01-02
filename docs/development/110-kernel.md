@@ -5,8 +5,8 @@ the linked build. The [bank audit](110-banks.md) and [storage study](110-storage
 describe the **v1.0.1 starting point**. Stage 1 of the bank audit moves the
 internal boundary of the same 96 KiB companion. Later stages are proposals.
 The [simulator experiment](../../experiments/slot-overlay/README.md) runs
-separately. The standard player still boots two modules once and keeps its
-code resident. Its audio path has no dependency on runtime slot reads.
+separately. The v1.1.0 player boots two modules once and keeps its
+code resident. See [v1.2.0](120-dynamic.md) for the additional on-demand Signal Tools path.
 
 ## Decide where a change belongs
 

@@ -6,7 +6,60 @@ Keep the verified standard slot available for recovery. The [memory guide](110-k
 [bank audit](110-banks.md) and [storage study](110-storage.md) describe the
 starting assumptions. Record evidence and decisions below as they change.
 
-## Outcome and boundaries
+## Integrated player
+
+The standard 11 MiB image adds two fixed SIG1 extents at slot-relative
+LBAs 4096 and 4128. The two boot descriptors and mirror stay in place.
+The [packer](../../xtask/src/nano.rs) copies the ELF's nonallocated
+.sig_store into this space. Its .sig_header supplies the emulator's
+first sector. RX carries ODSIG120 followed by little-endian length and
+CRC32 for each module. The [validator](../../src/signal_store.rs)
+checks identity, lengths, offsets, state layout, CRC and zero fill.
+Old images without the marker retain their zero-tail rule. Only install
+a complete trusted build. CRC detects damage and provides no authenticity.
+
+The [player loader](../../board/src/bin/player/dynamic.rs) runs after
+music storage retirement and the arena proof. It checks the primary
+header, reads only the selected image, verifies the destination and
+retires SDMMC1 before calling init. Failed retirement blocks reuse.
+Sine, square, triangle, saw and stereo checks use family 1. Noise,
+sweeps and Bench Test use family 2. Code stays pinned through pause.
+The synchronous foreground renderer calls back for service every
+32 frames. IRQ, DMA, music, recovery and the USB stack stay resident.
+Stop clears the 16 KiB window at 0x03018000 and 1 KiB of the retired
+input area at 0x0301f400 including state and sector scratch.
+
+Build using the [root instructions](../../README.md). The build recipe
+runs the deterministic module links and ELF audit before linking the
+player. Keep both extents within 16 KiB each. Changing the ABI requires
+updating both callers, module tests, validator, packer and simulator.
+Never count flash bytes as RAM savings. Compare pinned final links and
+preserve the 4096 B low RX reserve. Use the following checks.
+
+```sh
+./scripts/signal-overlay.sh
+./scripts/with-mp3-toolchain.sh ./scripts/build-dist.sh --verify --version v1.2.0
+./scripts/slot-overlay.sh
+NANO_RX=target/dist/firmware/player.bin cargo test --release -p opendac-sim --lib linked_tools_overlay -- --ignored
+```
+
+Virtual Nano starts with a firmware slot only. It exposes the synthetic
+SDMMC1 card during LiveTools ownership so boot does not acquire an empty
+music volume. Explicitly attached cards remain present across modes.
+Use attach_emmc_raw to test absent or damaged stores without auto-seeding.
+
+The linked test compares active SRAM with the card, checks erasure,
+corrupts a sector after startup and requires silent rejection. The
+standalone kernel tests use synthetic fixtures and must never be flashed.
+USB Control diagnostic 0x26 with a zero body returns OVL1 and six u32
+words for family, bytes, verified CRC, elapsed 48 MHz ticks modulo 2^24,
+active flag and load error. A new playback session replaces the report.
+Errors E1–E8 cover open, header, length, transfer, CRC, ABI, retirement
+and init respectively. E0 indicates an unexpected state address.
+On failure check the image pair and controller ownership before retry.
+Never allow arbitrary module paths, entry addresses or media writes.
+
+## Original outcome and boundaries
 
 Open a real Signal Tools feature from the standard player using code fetched
 on demand. Replace that code with a second independently linked module in
