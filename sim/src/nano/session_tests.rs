@@ -450,6 +450,81 @@ fn linked_tools_overlay() {
 }
 
 #[test]
+#[ignore = "requires a linked player ELF"]
+fn linked_music_preserves_sysram0_candidate() {
+    use opendac::nano_layout::PAGE;
+
+    const START: u32 = 0x0304_0000;
+    const END: u32 = 0x0304_8000;
+    let addresses = (START - PAGE..END + PAGE).step_by(4);
+    let check = |nano: &mut Nano, stage: &str, slice: usize| {
+        for address in addresses.clone() {
+            assert_eq!(
+                nano.board.read(address, 4).unwrap(),
+                !address,
+                "SYSRAM0 canary changed at {address:#010x} during {stage}, slice {slice}"
+            );
+        }
+    };
+
+    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    let mut nano = Nano::load(&data).unwrap();
+    for address in addresses.clone() {
+        nano.board.write(address, 4, !address).unwrap();
+    }
+    mount(
+        &mut nano,
+        "ALBUM/TRACK.flac",
+        include_bytes!("testdata/restart-96000-24.flac"),
+    );
+    nano.device_enumerate().unwrap();
+    let mut seq = 1;
+    control_input(&mut nano, &mut seq, Event::Select);
+    open_album(&mut nano, &mut seq);
+    expect_track(&mut nano, "ALBUM", "TRACK.flac");
+    check(&mut nano, "before playback", 0);
+
+    for stage in ["first playback", "restarted playback"] {
+        nano.drain_wire();
+        play_first_track(&mut nano, &mut seq, 96_000);
+        check(&mut nano, stage, 0);
+        let dma_arms = nano.playback_probe().dma_arms;
+        // Drain each slice separately so samples from startup cannot satisfy it.
+        for slice in 1..=12 {
+            nano.run(250_000).unwrap();
+            check(&mut nano, stage, slice);
+            let probe = nano.playback_probe();
+            assert!(
+                probe.tx && !probe.cal_idle && nano.codec_unmuted(),
+                "music inactive during {stage}, slice {slice}: {probe:?}"
+            );
+            assert!(
+                nano.drain_wire().iter().any(|&sample| sample != 0),
+                "no nonzero PCM during {stage}, slice {slice}"
+            );
+        }
+        assert!(
+            nano.playback_probe().dma_arms > dma_arms,
+            "no DMA refills during {stage}"
+        );
+
+        control_input(&mut nano, &mut seq, Event::Back);
+        for slice in 0..100 {
+            check(&mut nano, "stopping", slice);
+            let probe = nano.playback_probe();
+            if !probe.tx && probe.cal_idle {
+                break;
+            }
+            nano.run(250_000).unwrap();
+        }
+        audio_retired(&mut nano);
+        nano.run(250_000).unwrap();
+        audio_retired(&mut nano);
+        check(&mut nano, "stopped", 0);
+    }
+}
+
+#[test]
 #[ignore = "requires a freshly linked player ELF"]
 fn linked_music_usb_file_usb_dac_music_handoff() {
     let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
