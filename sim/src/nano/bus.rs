@@ -879,8 +879,8 @@ impl Board {
                 self.local_timer().read(address)
             }
             // A virtual firmware slot does not imply an installed user
-            // volume. Expose the primary only during LiveTools (5),
-            // playback (2) and the optional screen preload (8).
+            // volume. Expose the primary only during LiveTools (5)
+            // and the optional screen preload (8).
             // Explicitly mounted cards always use ordinary presence semantics.
             address
                 if address == emmc::BASE + emmc::STATUS && self.slot_only && {
@@ -891,7 +891,7 @@ impl Board {
                             (CRASH_BASE + CRASH_SESSION_OFFSET - RAM_BASE) as usize,
                             4,
                         ),
-                        Some(2 | 5 | 8)
+                        Some(5 | 8)
                     )
                 } =>
             {
@@ -1331,6 +1331,28 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn firmware_only_card_is_hidden_from_music_discovery() {
+        use opendac::nano_layout::{CRASH_BASE, CRASH_SESSION_OFFSET};
+        let mut board = Board::new(&[]);
+        board.emmc = Some(Box::new(emmc::Controller::new(
+            emmc::EmmcImage::formatted_internal_sd(),
+        )));
+        let status = emmc::BASE + emmc::STATUS;
+        let present = board.read(status, 4).unwrap();
+        assert_ne!(present, 0);
+        for session in [0, 2, 5, 8] {
+            board
+                .write(CRASH_BASE + CRASH_SESSION_OFFSET, 4, session)
+                .unwrap();
+            board.slot_only = true;
+            let expected = if matches!(session, 5 | 8) { present } else { 0 };
+            assert_eq!(board.read(status, 4).unwrap(), expected);
+            board.slot_only = false;
+            assert_eq!(board.read(status, 4).unwrap(), present);
+        }
+    }
 
     #[test]
     fn systick_snapshot_excludes_a_pending_wrap() {

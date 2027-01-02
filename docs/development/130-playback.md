@@ -306,3 +306,38 @@ respectively. The proof page and 5,066 music frames remain intact.
 This is a development measurement. The 32 KiB main growth target is
 still short by 24,644 B. New modules must budget their own staging,
 resident code and timing instead of assuming the entire gap is free.
+
+## Playback acceptance on the rebalanced link
+
+The standard slot from `38d4778` has SHA-256
+`87d8dfb1c2d7cd7f53c1ccd369c8ecf27a2c47a1e3d349c759d4328cda42872d`.
+The measured main, extension, decoder and foreground margins match
+[the placement table and budgets](#current-placement-and-recovery).
+The SD test changed wheel position during a 48 kHz WAV, checked the
+rotated Settings pixels, left and reopened Settings, and checked the
+pixels and reference PCM again. These tests run in the linked replay
+group. To repeat the two workloads independently after building:
+
+```sh
+export NANO_RX="$(./scripts/player.sh path)"
+cargo test --offline --locked --release -p opendac-sim \
+  --test nano_endurance --test peq_matrix -- --ignored --nocapture \
+  wheel_change_during_playback linked_peq_96khz_playback_screen_replacement
+```
+
+The active 96 kHz 24-bit FLAC test with EQ enabled compared every
+I²S word across two consecutive tracks against a control run. All
+688,130 words matched with one DMA start, zero reported underruns and
+zero deadline misses. The MSP, PSP and CAL peaks were 112, 7,216 and
+3,288 B. OVL1 reported Settings (6,270 B), EQ (8,080 B), then Settings
+with the sealed checksums. Moving within Settings preserved the original
+report. These are simulated results. A physical timing claim requires
+separate measurements.
+
+With only a firmware slot, Virtual Nano exposes SDMMC1 to the preload
+and Signal Tools owners. Exposing it throughout Music made the library
+discover a synthetic volume on both v1.2 and v1.3. The first Artists
+open then took 21.72 million cycles. Restricting visibility restored
+20.82 million cycles for both Artists and Albums, with no rereads on
+reopen. Explicitly attached media remain available in every mode.
+Use an attached card for tests of direct reads during playback.
