@@ -138,6 +138,8 @@ cargo run --locked -p opendac-sim -- --firmware player.bin --sd "$HOME/Music"
 
 ### Firmware
 
+The [v1.2.0 dynamic architecture plan](docs/development/120-dynamic.md) tracks the migration from resident code to demand-loaded modules and its verification gates.
+
 Read the [v1.1.0 memory planning guide](docs/development/110-kernel.md) before changing firmware placement. The standard player keeps both Core A regions resident. After building a distribution, run `./scripts/slot-overlay.sh` with Node 24 to test [runtime module loading](experiments/slot-overlay/README.md) on Virtual Nano. The experimental kernel is simulator-only.
 
 The player builds only in the [split layout](docs/development/player-recipe.md#split-decoder). Core A has 224 KiB of resident RX and a 48 KiB RX extension. The companion module carries up to 48 KiB of separately linked Core B code before the extension. Core A uses a separate 8 KiB [foreground arena](docs/development/player-recipe.md#player-memory) after Loader handoff. The desktop emulator, OpenDAC.io and Echo Nano HW 1.0.0 use the same 11 MiB `opendac-player-TAG.bin` slot image. For historical player slots, use the corresponding release tools. See the [build map](docs/build-map.md).
