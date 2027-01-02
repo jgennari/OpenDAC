@@ -114,7 +114,7 @@ impl Slot {
         }
         unsafe { core::arch::asm!("dsb sy", options(nostack)) };
         if !screen.matches(&INDEX, &run[..len], || self.screen_service(ui)) {
-            self.window.staged = false;
+            // The other staged image can still be checked independently.
             return Err(peq_store::AccessError::Store(Error::Storage));
         }
         Ok(())
@@ -166,8 +166,7 @@ impl Slot {
         };
         let elapsed = start.wrapping_sub(ticks()) & 0xffffff;
         let report = &mut self.window.report;
-        report[3] = elapsed;
-        report[4] = 0;
+        *report = [0, 0, 0, elapsed, 0, 0];
         if let Err(reason) = result {
             report[5] = match reason {
                 peq_store::AccessError::Busy => 1,

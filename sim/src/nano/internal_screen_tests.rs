@@ -187,5 +187,17 @@ fn linked_internal_playback_screen_replacement() {
         nano.run(1_000_000).unwrap();
         assert_pcm(&mut nano, phase);
     }
+    // Poison the staged EQ entry with UDF. A stale call would fault, and
+    // returning the last Settings ID would hide failed replacement.
+    use opendac::playback_store::{BASE, CACHE, HEADER, RUN};
+    use opendac_thumb::Bus;
+    let entry = BASE + (RUN + CACHE + HEADER) as u32;
+    nano.board.write(entry, 2, 0xde00).unwrap();
+    gesture(&mut nano, Select, "reject damaged EQ");
+    let failed = overlay_report(&mut nano, seq);
+    assert_eq!((failed[0], failed[4], failed[5]), (0, 0, 2), "{failed:?}");
+    gesture(&mut nano, Back, "recover Settings");
+    let recovered = overlay_report(&mut nano, seq + 1);
+    assert_eq!((recovered[0], recovered[4], recovered[5]), (1, 1, 0));
     assert_eq!(nano.sd_reads(), 0);
 }
