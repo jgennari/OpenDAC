@@ -70,6 +70,23 @@ fn accesses(memory: &Memory, range: Range<u32>) -> impl Iterator<Item = Access> 
         .filter(move |access| access.overlaps(range.clone()))
 }
 
+#[cfg(test)]
+fn assert_playback_gap_clear(access: Access) {
+    const GAP: Range<u32> = COMPANION.end..LOADER_BASE;
+    const _: () = assert!(GAP.start <= 0x0304_0000 && GAP.end >= 0x0304_8000);
+    assert!(!access.overlaps(GAP), "playback gap touched by {access:?}");
+}
+
+#[test]
+#[should_panic(expected = "playback gap touched")]
+fn playback_gap_catches_straddling_sector() {
+    assert_playback_gap_clear(Access {
+        address: COMPANION.end - 4,
+        size: SECTOR as u32,
+        kind: AccessKind::Sector(0),
+    });
+}
+
 #[derive(Clone)]
 struct Memory {
     ram: Vec<u8>,
@@ -80,6 +97,14 @@ struct Memory {
 
 impl Memory {
     fn record_access(&mut self, address: u32, size: u32, kind: AccessKind) {
+        // Placement experiment only. Check before trace filtering so Reset
+        // (which disables collection) and sector transfers are both covered.
+        #[cfg(test)]
+        assert_playback_gap_clear(Access {
+            address,
+            size,
+            kind,
+        });
         if let Some(trace) = &mut self.accesses {
             let access = Access {
                 address,
