@@ -563,6 +563,7 @@ impl Board {
         }
     }
 
+    #[inline]
     pub(super) fn cal_pending(&self) -> bool {
         self.retail && self.cal_nvic.best_pending().is_some()
     }
@@ -1133,9 +1134,7 @@ impl Bus for Board {
             return memory_read(&self.high, offset, bytes)
                 .ok_or_else(|| format!("access across HIGHRAM at {address:#010x}"));
         }
-        if (RAM_BASE..IMAGE_BASE).contains(&address)
-            || self.retail && (IMAGE_BASE..RETAIL_END).contains(&address)
-        {
+        if (address.wrapping_sub(RAM_BASE) as usize) < self.ram.len() {
             if self.core == Core::B && self.cal_watch_tracking {
                 self.cal_track_watch.record(address, size);
             }
@@ -1171,9 +1170,7 @@ impl Bus for Board {
             memory_write(dest, value);
             return Ok(());
         }
-        if (RAM_BASE..IMAGE_BASE).contains(&address)
-            || self.retail && (IMAGE_BASE..RETAIL_END).contains(&address)
-        {
+        if (address.wrapping_sub(RAM_BASE) as usize) < self.ram.len() {
             let offset = (address - RAM_BASE) as usize;
             let dest = self
                 .ram
@@ -1214,9 +1211,14 @@ impl Bus for Board {
         success
     }
 
+    #[inline]
     fn pending_exception(&mut self) -> Option<(u32, u8)> {
         if self.core != Core::A {
-            return self.cal_nvic.best_pending();
+            return if self.retail {
+                self.cal_nvic.best_pending()
+            } else {
+                None
+            };
         }
         self.nvic.best_pending()
     }

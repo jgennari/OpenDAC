@@ -348,9 +348,9 @@ impl Nano {
             // Gate loop fusion on a long enough uninterrupted CAL window.
             // A branch into the guest fault vector must remain observable.
             if !self.board.cal_watch_tracking
-                && !self.board.cal_pending()
                 && remaining >= 7
                 && cal.pc().abs_diff(fault_vector) > 512
+                && !self.board.cal_pending()
             {
                 let executed = cal.run_cal_block(&mut self.board, remaining);
                 if executed != 0 {
