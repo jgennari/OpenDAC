@@ -175,3 +175,44 @@ peak window, staging and state costs once, including any simultaneous old
 and new buffers. Require positive net savings and preserved margins. Verify
 A/B/A, damaged and missing modules, capture gaps, stack guards, PCM and
 display parity, stop and recovery before considering playback-time loads.
+
+## Link experiment after separating Tools ownership
+
+At 8285c3d, compare the standard player with two **non-runnable** links in
+a disposable worktree. Use the same pinned build command as the
+[bank audit](120-ownership.md) for all three. Do not package any sizing
+variant. Only the first row represents a functional player.
+
+| Link | Low RX end | Growth after 4 KiB reserve | Change in use vs first row |
+| --- | --- | ---: | ---: |
+| Player with Tools separated | 0x030845d0 | 6,704 B | 0 |
+| Replace Live with opaque calls | 0x03083ad0 | 9,520 B | −2,816 B |
+| Also link primary reads, copy and CRC | 0x03083e88 | 8,568 B | −1,864 B |
+
+All three used 44,924 B of extension and 45,128 B in each CAL copy.
+The baseline ELF SHA-256 was
+`bcd7089ce2431d31572d9159fd55959014ca97bf3498f0d1525fb67fa0f073aa`.
+
+For the second link, substitute a 144 B, 8-aligned byte array for the
+native player's Live type. Use zeroed state and indirect Rust function
+pointers through core::hint::black_box for initialization (true) and
+serviced render (zero frames, drained). Preserve the render arguments,
+callback and call sites. Confirm Generator::next_frame, sine_point and
+QUARTER disappear with llvm-nm. This estimates displacement including
+inlined code and compiler layout changes. It does not implement SIG1.
+
+For the third link, enable app_slot and retain a measurement branch
+via black_box(false) after Emmc::open in Internal::open. Verify the
+512 B header from the clean fixture, read primary-relative sectors from
+2048 into a 512 B temporary, copy 5,410 B in chunks into a zeroed 16 KiB
+array and compare reflected CRC32 (0xedb88320) with an opaque expected
+value. Obscure the start, length and CRC input with black_box. Confirm
+PrimarySlot::read_sector survives. The synthetic array would exceed the
+player stack. Never run this experiment or copy that allocation strategy.
+
+The 952 B increase reuses the existing bus and open path. It omits real
+state ownership, ABI checks, dispatch, close failure handling and UI.
+The remaining 1,864 B is a **planning estimate**, with no production
+savings yet. Compare a functional link against the first row before
+accepting the migration. If the full manager costs more, combine signal
+families and measure a larger second feature before enabling the loader.
