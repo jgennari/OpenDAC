@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The website adds a Features grid and an inset firmware selector. Only OpenDAC appears until you import a local file.
 - The browser emulator responds to small trackpad movements and keeps the page still while scrolling over the wheel in either orientation.
 - Virtual Nano now accepts experimental local RKnanoFW `.IMG` imports on desktop and web. RECHO 1.0.0 boots and browses virtual SD files. Host audio remains unverified. Local imports are emulator-only.
 - Moved **Install on Nano** to the header and removed the duplicate emulator link. Outside desktop Chrome, the button stays disabled and explains the WebUSB requirement on hover or focus.

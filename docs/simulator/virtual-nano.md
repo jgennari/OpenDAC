@@ -30,17 +30,20 @@ Mounting a virtual SD card restarts the guest. The emulator builds a read-only F
 
 ## Third-party Nano images
 
-Build the desktop emulator with `cargo build --release -p opendac-sim` or follow the [browser build instructions](../../sim/README.md#browser). Use a trusted local file. Extract `NANOV001.IMG` from the [RECHO Echo Nano download](https://recho.atzkey.workers.dev/echo-nano). Drop the extracted image onto the desktop emulator or choose **Firmware → Import** in the browser, select the image and click **Run**. Local files never become hardware installer inputs.
+The website offers only OpenDAC by default. To run another firmware, choose **Firmware → Import**, select a trusted local Nano `.IMG` and click **Run**. Switch back by selecting OpenDAC and clicking **Run**. Imported files stay local and never become installer inputs. On desktop, drop the image into the emulator window. See the [build instructions](../../sim/README.md#browser).
+
+The local RECHO 1.0.0 and nanoFi development (17b7c9b) images both showed upright menus with the wheel on the right. Use **R** to turn the virtual device if needed. These observations apply to those specific images.
 
 RECHO 1.0.0 reached its main menu on a fresh virtual device. Mounting a WAV on the virtual SD card restarts the guest. Use the arrow keys to highlight **SD card** and Space (Play) to open it, then Space again to open a track. Enter clicks the wheel, which RECHO uses for Now Playing. Firmware settings and guest writes to virtual internal storage are discarded on restart.
 
-The [IMG reader](../../sim/src/nano/retail.rs) checks a specific RKnanoFW descriptor layout in images smaller than the 11 MiB OpenDAC slot. It bounds every segment, loads the initial program and data into RAM, and leaves overlays on the disposable [internal SD model](../development/internal-storage.md). The guest reads those bytes as needed. Virtual Nano models the guest's OLED orientation, SysTick and calculation-core mailbox interrupts, and polled DAC transactions. Unsupported controller modes, boot ROM behavior and other firmware layouts may fail. Structural checks do not authenticate a file.
+The [IMG reader](../../sim/src/nano/retail.rs) checks a specific RKnanoFW descriptor layout in compact updates and 11 MiB updates with a four-byte trailer. V3 startup loads module 1, uses the interrupt-driven internal SD controller and samples the wheel with Timer 0. It bounds every segment, loads the initial program and data into RAM, and leaves overlays on the disposable [internal SD model](../development/internal-storage.md). The guest reads those bytes as needed. Virtual Nano models the guest's OLED orientation, SysTick and calculation-core mailbox interrupts, and polled DAC transactions. Unsupported controller modes, boot ROM behavior and other firmware layouts may fail. Structural checks do not authenticate a file.
 
-Run the synthetic tests without external firmware. The optional second command uses the original RECHO 1.0.0 image (SHA-256 `e25b80963c7a0654f5804021a5ff9ffb904810595731001e164e3cbec392ecfd`).
+Run the synthetic tests without external firmware. The optional RECHO command uses the original RECHO 1.0.0 image (SHA-256 `e25b80963c7a0654f5804021a5ff9ffb904810595731001e164e3cbec392ecfd`).
 
 ```sh
 cargo test -p opendac-sim --lib retail
 RECHO_IMG=/absolute/path/NANOV001.IMG cargo test --release -p opendac-sim --lib recho_navigation -- --ignored
+NANOFI_IMG=/absolute/path/NANOV300.IMG cargo test --release -p opendac-sim --lib nanofi_navigation -- --ignored
 ```
 
 The second test checks menu changes, SD reads and nonzero simulated I²S words from a generated 44.1 kHz stereo WAV. Host output stayed silent during this test. Audible playback, timing and other firmware versions remain [open verification work](https://github.com/jgennari/OpenDAC/issues/13). No third-party image is bundled.

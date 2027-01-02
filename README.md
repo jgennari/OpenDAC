@@ -82,7 +82,7 @@ For faster menu redraws during playback and pause, the firmware now sends short 
 
 ## Try the emulator
 
-**Experimental third-party firmware** is available in source builds. Extract a compatible Nano `.IMG` and drop it into the browser’s Firmware section or the desktop emulator window. See the [RECHO test and compatibility limits](docs/simulator/virtual-nano.md#third-party-nano-images). The hardware installer accepts only the verified OpenDAC website release.
+**Import local firmware** with **Firmware → Import** in the browser or drop a compatible Nano `.IMG` into the desktop emulator. The website supplies only OpenDAC. Imported images run in Virtual Nano and are never offered for hardware installation. See [compatibility and tests](docs/simulator/virtual-nano.md#third-party-nano-images).
 
 [Open Virtual Nano](https://opendac.io/) and use **Virtual SD card** below the emulator to add music. Open **Player → Files**, scroll over the wheel and click a track.
 

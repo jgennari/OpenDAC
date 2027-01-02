@@ -148,7 +148,7 @@ function configureFirmware(wasm) {
     loadFirmware(label, bytes);
     const value = String(nextIndex++);
     version.add(new Option(label, value));
-    version.options[0].text = "Choose a firmware version";
+    if (!version.options[0].value) version.options[0].text = "Choose a firmware version";
     return value;
   }
 
@@ -157,7 +157,8 @@ function configureFirmware(wasm) {
       status.textContent = "Loading latest firmware…";
       try {
         const bytes = await readReleaseFirmware(expectedVersion, wasm.player_max_bytes());
-        const value = registerFirmware(expectedVersion, bytes, wasm.load_release_player);
+        const value = registerFirmware(`OpenDAC ${expectedVersion}`, bytes, wasm.load_release_player);
+        version.options[0].remove();
         configureInstaller(expectedVersion, bytes);
         version.value = value;
         if (canvas.dataset.mode !== "device") {
