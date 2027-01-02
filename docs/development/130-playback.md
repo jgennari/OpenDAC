@@ -85,3 +85,74 @@ physical checks below.
 
 Append evidence with commands, baseline, pass/fail and next decision.
 Do not expand to a general plugin API or move decoders in this milestone.
+
+## Placement experiments on 2027-01-02
+
+Use the [placement audit](130-placement.md) for the address map and
+baseline ELF digest. Reproduce from the repository root with `NANO_RX`
+set to that sealed split ELF and `OPENDAC_LOADER_TEST_DATA` set to the
+private directory described in [split replay](split-slot.md#exact-offline-loader-replay).
+Export both variables. Keep private samples outside version control.
+
+```sh
+cargo test --offline --locked -p opendac-sim --lib core_a_replaces_full_playback_window
+OPENDAC_LOADER_TEST_ELF="$NANO_RX" cargo test --offline --locked \
+  -p opendac-xtask --lib exact_split_saved_loader_references -- --ignored
+cargo test --offline --locked -p opendac-sim --lib -- --ignored \
+  linked_music_preserves_sysram0_candidate \
+  linked_music_usb_file_usb_dac_music_handoff linked_music_usb_file_internal_sd
+```
+
+- **Offline replay passed.** The test build checks accesses before
+  trace filtering, including during Reset when trace collection is off.
+  Neither saved sample touched the 56 KiB gap from companion end to
+  Loader base through modeled reads, writes or sector destinations.
+  This covers the replay entry through handoff and the linked startup
+  gate, including four damaged-companion cases. Earlier boot, substituted
+  routines and other Loader versions remain outside this result.
+- **Virtual Core A passed.** Synthetic resident code wrote every word,
+  synchronized instructions and called the window three times. The
+  A/B/A calls returned 16,383, 49,149 and 16,383. Both surrounding
+  regions retained their patterns. This fixture runs without music.
+- **Linked Virtual Nano passed.** Each of two 96 kHz FLAC starts
+  produced nonzero PCM in all 12 sampled intervals and advanced DMA.
+  Every window word and one page per side retained its pattern through
+  playback and retirement. Sampling cannot detect temporary writes
+  restored between observations or prove bit-exact output.
+- **Linked USB transitions passed.** Reserved words survived music,
+  USB File, USB DAC and resumed music with both USB buffer modes and
+  in the internal storage case. For both measured buffer modes, peak
+  MSP was 112 B and peak PSP was 7,192 B in this test alone.
+
+**Decision.** Continue with the split-layout candidate in simulation.
+The next experiment is a preloaded Settings renderer running alongside
+music. Compare the OLED and PCM streams against resident rendering
+before introducing storage reads. Keep the window unallocated on
+hardware. These tests establish neither concurrent executable use nor
+additional resident headroom.
+
+## Renderer sizing before extraction
+
+On the baseline ELF, run `llvm-nm -S --demangle "$NANO_RX"` and inspect
+the following symbols under `opendac::ui::display`. Sizes are individual
+function bodies, excluding shared callees and data.
+
+| Function | Address | Bytes | Bank |
+| --- | --- | ---: | --- |
+| settings | 0x03034488 | 584 | extension |
+| settings_labels | 0x030347d8 | 380 | extension |
+| peq::render | 0x030330f4 | 3,356 | extension |
+
+All three together account for 4,320 B in the extension. Moving those
+bodies alone frees zero main RX bytes. Use Settings to prove the
+interface. Before shipping, identify which main RX functions can move
+into the resulting extension space and compare both linked budgets.
+Count any remaining resident copies. The [navigation path](../../src/ui/display.rs#L1302)
+also calls `settings_labels`.
+
+Keep the existing [pixel and service test](../../src/ui/display/parity.rs#L706)
+as an oracle. It requires at least two audio service calls per tested
+render. Split the renderer into bounded synchronous steps with resident
+service between calls. Compare the longest gap as well as the call count.
+An uninterrupted whole-frame call risks starving audio even when the
+pixels match.

@@ -12,7 +12,7 @@ Read-only check of the [17156f2 baseline](../verification/v120-nano.md)
 with `shasum -a 256 "$NANO_RX"` and Python `struct` decoding ELF32
 program headers (`<8I`). ELF SHA-256
 `95cb1468f3a5c14933a3ef0fc73ee2d02b91a263ea7addc38ce45cd0f3a7ca20`.
-Both RX loads clear the candidate. No build, replay or device run.
+Both RX loads clear the candidate. See [follow-up replay and simulator results](130-playback.md#placement-experiments-on-2027-01-02).
 
 | SYSRAM range | Owner |
 | --- | --- |
@@ -36,9 +36,10 @@ Their catalog ends at 03044000 and retained CAL starts there.
 [Saved Loader](../history/loader-compat.md#measured-handoff) starts replay
 at 0304d34c with SP 03090000, processes three descriptors and branches
 at 0304ab80 via module 0 data vectors. Preserve the empty third entry.
-[Replay hooks](../../xtask/src/loader.rs#L184) substitute sector I/O,
-cleanup and logging. [Memory::record_access](../../xtask/src/loader.rs#L82)
-keeps only companion and player overlaps. The low-water check starts in
+[Replay hooks](../../xtask/src/loader.rs#L212) substitute sector I/O,
+cleanup and logging. [Memory::record_access](../../xtask/src/loader.rs#L99)
+keeps only companion and player overlaps in the production trace.
+The test build now checks the gap before that filter. The low-water check starts in
 SYSRAM1. A [split replay pass](split-slot.md#exact-offline-loader-replay)
 cannot exclude gap accesses, earlier boot activity or installed Loader
 differences.
@@ -57,12 +58,11 @@ The lower half and concurrent playback remain unproved.
   witnesses](../../board/src/library/highram.rs#L11) and [CAL staging
   witnesses](../../board/src/decode_core/hardware.rs#L632). HIGHRAM1
   gaps flank live decoder code and require equivalent proof.
-- Trace reads, writes and sector destinations across 0303c000–0304a000
-  on both saved fixtures through handoff and Reset. In Virtual Nano
-  extend [reserved_words](../../sim/src/nano/session_tests.rs#L300)
-  checks across real music, retirement, USB transitions and restart.
-  Verify every window word and both neighbors, then test synchronized
-  Thumb entry and return separately. Keep guards active during swaps.
+- Keep the gap check in offline replay. Preserve the
+  [reserved word checks](../../sim/src/nano/session_tests.rs#L299)
+  for legacy layouts. For the split player, narrow the exclusion to
+  the exact live window once the renderer needs it. Keep guards active
+  during swaps and check the contents against the expected module.
 - Before physical execution require a reversible idle data probe with
   alias witnesses, clock/reset checks, stack margins and proven recovery.
   Stop on any mismatch. Follow the [playback gates](130-playback.md)
