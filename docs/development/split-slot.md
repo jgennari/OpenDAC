@@ -47,6 +47,8 @@ The move gained 5,968 B of resident headroom. The 11 MiB slot format and
 uses the extension load address for linked ELFs and loads the same
 contiguous companion range for both slot formats.
 
+See the [v1.1.0 digital Nano check](../verification/v110-nano.md) for physical slot readbacks, startup, playback and stack measurements.
+
 ## Exact offline Loader replay
 
 Call `loader::verify_split(root, raw_elf, candidate)` with the saved
