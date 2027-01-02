@@ -454,9 +454,8 @@ fn linked_tools_overlay() {
 fn linked_music_preserves_sysram0_candidate() {
     use opendac::nano_layout::PAGE;
 
-    const START: u32 = 0x0304_0000;
-    const END: u32 = 0x0304_8000;
-    let addresses = (START - PAGE..END + PAGE).step_by(4);
+    let window = super::dual_tests::PLAYBACK_CANDIDATE;
+    let addresses = (window.start - PAGE..window.end + PAGE).step_by(4);
     let check = |nano: &mut Nano, stage: &str, slice: usize| {
         for address in addresses.clone() {
             assert_eq!(
@@ -469,6 +468,7 @@ fn linked_music_preserves_sysram0_candidate() {
 
     let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
     let mut nano = Nano::load(&data).unwrap();
+    assert!(nano.board.has_extension(), "requires split player layout");
     for address in addresses.clone() {
         nano.board.write(address, 4, !address).unwrap();
     }

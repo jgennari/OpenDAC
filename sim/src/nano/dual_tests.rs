@@ -821,15 +821,18 @@ fn linked_core_b_serves_requests_and_publishes_pcm() {
     assert!(frames.iter().flatten().any(|&sample| sample != 0));
 }
 
+pub(super) const PLAYBACK_CANDIDATE: std::ops::Range<u32> = 0x0304_0000..0x0304_8000;
+
 // Simulator-only placement experiment. This does not claim ownership of the
 // gap or enable player fetches. The guest writes every instruction, calls
 // from resident RX and replaces the code only after returning.
 #[test]
 fn core_a_replaces_full_playback_window() {
     use opendac::nano_layout::{COMPANION_END, FOREGROUND_START, KIB};
-    const BASE: u32 = 0x0304_0000;
-    const SIZE: u32 = 32 * KIB;
-    const END: u32 = BASE + SIZE;
+    const BASE: u32 = PLAYBACK_CANDIDATE.start;
+    const END: u32 = PLAYBACK_CANDIDATE.end;
+    const SIZE: u32 = END - BASE;
+    const _: () = assert!(SIZE == 32 * KIB);
     const _: () = assert!(COMPANION_END < BASE && END < FOREGROUND_START);
     let mut code = Asm::default();
     for (pass, increment) in [1u32, 3, 1].into_iter().enumerate() {
