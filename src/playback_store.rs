@@ -53,12 +53,24 @@ impl Screen {
         word(directory, self.row() + 12) as usize
     }
 
-    pub fn matches(self, directory: &[u8; DIRECTORY], image: &[u8]) -> bool {
+    pub fn checksum(self, directory: &[u8; DIRECTORY]) -> u32 {
+        word(directory, self.row() + HEADER)
+    }
+
+    pub fn matches(
+        self,
+        directory: &[u8; DIRECTORY],
+        image: &[u8],
+        mut service: impl FnMut(),
+    ) -> bool {
         let row = self.row();
         image.len() == self.length(directory)
             && (HEADER + 2..=EXTENT).contains(&image.len())
             && image[..HEADER] == directory[row..row + HEADER]
-            && crc32(image) == word(directory, row + HEADER)
+            && image.chunks(256).fold(0, |crc, chunk| {
+                service();
+                signal_store::extend_crc32(crc, chunk)
+            }) == self.checksum(directory)
     }
 }
 
@@ -139,12 +151,12 @@ mod tests {
         assert!(validate(&duplicate, &store).is_err());
         for screen in Screen::ALL {
             let start = screen.offset();
-            assert!(screen.matches(&rx, &store[start..start + 34]));
+            assert!(screen.matches(&rx, &store[start..start + 34], || {}));
             for i in (0..35).chain([EXTENT - 1]) {
                 store[start + i] ^= 1;
                 assert!(validate(&rx, &store).is_err());
                 if i < 34 {
-                    assert!(!screen.matches(&rx, &store[start..start + 34]));
+                    assert!(!screen.matches(&rx, &store[start..start + 34], || {}));
                 }
                 store[start + i] ^= 1;
             }

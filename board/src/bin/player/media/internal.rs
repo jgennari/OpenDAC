@@ -7,7 +7,7 @@ use opendac_board::{
 };
 
 pub(crate) struct Internal<R = Bus> {
-    device: Emmc<R>,
+    pub(super) device: Emmc<R>,
     healthy: bool,
 }
 

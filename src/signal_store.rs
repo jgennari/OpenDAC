@@ -5,7 +5,12 @@ pub const EXTENT: usize = BYTES / 2;
 pub const MAGIC: &[u8; 8] = b"ODSIG120";
 
 pub fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = !0u32;
+    extend_crc32(0, bytes)
+}
+
+/// Continue a finalized CRC across a bounded chunk. Start with zero.
+pub fn extend_crc32(previous: u32, bytes: &[u8]) -> u32 {
+    let mut crc = !previous;
     for &b in bytes {
         crc ^= u32::from(b);
         for _ in 0..8 {

@@ -69,6 +69,11 @@ impl<'a, R: Registers> PrimarySlot<'a, R> {
         Ok(slot)
     }
 
+    /// Poll the service-aware bus between sectors and verification chunks.
+    pub fn checkpoint(&mut self) {
+        self.device.regs.now_us();
+    }
+
     /// Read one primary-relative 512-byte sector. Discard output on error.
     /// A transfer failure disables this reader. Retire the controller
     /// session before attempting another operation on it.

@@ -63,13 +63,13 @@ pub(crate) fn restore(
     (selection, profile)
 }
 
-pub(super) struct PlaybackStore<'a> {
-    internal: Internal<super::storage::PlaybackBus<'a>>,
+pub(super) struct PlaybackStore<'a, 'b> {
+    internal: &'a mut Internal<super::storage::PlaybackBus<'b>>,
     admit: &'a core::cell::Cell<bool>,
     verify: Option<u32>,
 }
 
-impl opendac_board::preferences::Storage for PlaybackStore<'_> {
+impl opendac_board::preferences::Storage for PlaybackStore<'_, '_> {
     fn read_sector(&mut self, lba: u32, sector: &mut [u8; 512]) -> bool {
         let verify = self.verify.take() == Some(lba);
         (verify || self.admit.get()) && self.internal.read_sector(lba, sector)
@@ -86,7 +86,27 @@ impl opendac_board::preferences::Storage for PlaybackStore<'_> {
 pub(super) fn with_playback_store<R>(
     slot: &mut Slot,
     ui: &opendac::ui::Ui,
-    operation: impl FnOnce(&mut Store<'_, PlaybackStore<'_>>) -> Result<R, Error>,
+    operation: impl FnOnce(&mut Store<'_, PlaybackStore<'_, '_>>) -> Result<R, Error>,
+) -> Result<R, AccessError> {
+    with_sd_transaction(slot, ui, |internal, admit, scratch| {
+        let mut io = PlaybackStore {
+            internal,
+            admit,
+            verify: None,
+        };
+        Store::open(&mut io, scratch).and_then(|mut store| operation(&mut store))
+    })
+}
+
+#[inline(never)]
+pub(super) fn with_sd_transaction<R>(
+    slot: &mut Slot,
+    ui: &opendac::ui::Ui,
+    operation: impl FnOnce(
+        &mut Internal<super::storage::PlaybackBus<'_>>,
+        &core::cell::Cell<bool>,
+        &mut opendac_board::preferences::peq::Scratch,
+    ) -> Result<R, Error>,
 ) -> Result<R, AccessError> {
     use super::storage::{PlaybackBus, ticks};
     use opendac::ui::Transport;
@@ -113,16 +133,10 @@ pub(super) fn with_playback_store<R>(
     };
 
     let (result, retired) = match Internal::open_independent(PlaybackBus::new(&mut pump)) {
-        Ok(internal) => {
-            let mut io = PlaybackStore {
-                internal,
-                admit: &admit,
-                verify: None,
-            };
-            let result = Store::open(&mut io, &mut slot.storage_scratch)
-                .and_then(|mut store| operation(&mut store))
+        Ok(mut internal) => {
+            let result = operation(&mut internal, &admit, &mut slot.storage_scratch)
                 .map_err(AccessError::Store);
-            (result, io.internal.release())
+            (result, internal.release())
         }
         Err(retired) => (Err(AccessError::Store(Error::Storage)), retired),
     };
