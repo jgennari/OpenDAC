@@ -1,38 +1,27 @@
 # Split player imports in Virtual Nano
 
-The v1.0.0 `.bin` uses the [split slot layout](split-slot.md). The [legacy reader](../../src/player_image.rs) still accepts older ODP1 downloads.
+Import the Core A ELF or [split player slot](split-slot.md) through the
+desktop firmware picker or pass it to `Nano::load`. The paired ELF has
+two RX loads and carries the Core B decoder in a nonallocated `.cal_module`
+section. Virtual Nano checks the load mappings, CAL bounds and companion
+checksum. The v1.1.0 layout has 48 KiB for CAL at `0x03024000` and 48 KiB
+for the Core A extension at `0x03030000`. The reader also accepts v1.0.x
+paired ELFs with the 56/40 KiB boundary.
 
-Import the Core A ELF through the desktop firmware picker or pass it to
-`Nano::load`. The ELF keeps its single RX load at `0x03050000` and carries
-the Core B decoder in a nonallocated `.cal_module` section. Desktop
-validation and simulation use the same image reader. Unified ELFs, raw
-RX and historical one-module slots are also supported.
+The slot reader validates the exact slot size, full resident RX, module
+descriptors, section span, mirrored header and zero padding outside the
+payloads. Primary slots and full-size ODP1 companions deliver the same
+contiguous 96 KiB range for either boundary. Resident Reset checks the
+complete companion before entering the extension. On playback startup the
+guest stages the linked CAL bytes in HIGHRAM1 at `0x01028000`. The mount
+catalog has its own HIGHRAM1 range at `0x0103f000`.
 
-The simulator reads the absolute symbols `__cal_module_load`,
-`__cal_module_bytes`, `__cal_rx_source`, `__cal_rx_limit` and
-`__cal_checksum`. It checks the catalog and retention bounds, section
-length and the word-wise FNV-1a checksum before loading an embedded
-companion. The checksum folds little-endian 32-bit words using the
-[firmware guard](cap-core-guard.patch). An ELF with split metadata and
-the section omitted boots with an empty handoff so the firmware can
-exercise its missing-module path.
-
-The firmware picker and `Nano::load` also accept a private two-module
-`.candidate` with the canonical [split slot layout](split-slot.md).
-The reader checks the exact slot size, full player RX, module descriptors,
-section span, mirrored header and zero padding outside the payloads.
-The companion descriptor records the 512-byte-aligned copy length, so
-the simulator preloads that entire extent into the catalog. Verifying
-the unpadded length, payload content and final sector padding requires
-the matching ELF.
-
-Before Core A executes Reset, the simulator supplies the module at
-`0x03024000`, the beginning of the catalog. Firmware Reset copies it to
-the retained SYSRAM range starting at `0x03044000`. The catalog can then
-reuse the original region. Firmware prepares the execution copy in
-HIGHRAM1 starting at `0x01028000` on playback startup. See the
-[separate module patch](cap-core-separate-module.patch) for the handoff
-and source aliases.
+Virtual Nano also accepts unified ELFs, raw RX, historical one-module
+slots and earlier [ODP1 downloads](../../src/player_image.rs). Older
+split images with a smaller companion use the SYSRAM0 catalog as their
+handoff area. Their Reset copies CAL into retained SYSRAM0 before
+reclaiming the catalog. An older ELF with the split metadata and the
+module section omitted can exercise the guest's missing-module path.
 
 Run the synthetic ELF and slot checks without a linked player.
 

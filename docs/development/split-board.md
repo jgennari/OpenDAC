@@ -16,23 +16,22 @@ compiler settings for both links.
    include the Thumb bit. Compute the checksum by starting at `0x811c9dc5`
    and XORing each little-endian 32-bit word, then multiplying by
    `0x01000193` modulo 2³² after each word.
-3. Compare the absolute `__cal_abi_version` (1), `__cal_context_size`,
+3. Compare the absolute `__cal_abi_version` (2), `__cal_context_size`,
    `__cal_context_align`, `__cal_codec_size` and `__cal_codec_align` symbols
    across the two ELFs. The packager can attach the module as a nonalloc
    `.cal_module` section via a separate linker script after `player.ld`.
 
-The handoff must place the module at `__cal_module_load` (`0x03024000`).
-Core A's Reset copies it to `__cal_rx_source` (`0x03044000`) before the
-catalog reuses the load area. Playback stages it at `__cal_rx_base`
-(`0x01028000`). The player exports the source aliases and bounds for this
-copy. Before each CAL reset release, including when the execution copy is
-retained, Core A checks the full execution copy and refuses to start CAL on
-a mismatch. The checksum detects accidental corruption. CAL panics write
-the fault latch and park.
+The Loader places the 96 KiB companion at `__cal_module_load` (`0x03024000`).
+CAL remains there as the playback staging source. The v1.1.0 source slot
+ends at `0x03030000`, where the static 48 KiB Core A extension begins.
+Reset verifies the entire companion before the first extension call.
+Playback stages the linked CAL bytes at `__cal_rx_base` (`0x01028000`) and
+checks the execution copy before releasing CAL from reset. CAL panics
+write the fault latch and park.
 
-For arena-owning builds, the retained module must end at or before
-`0x0304e000`, a 40 KiB cap. The following 8 KiB belong to foreground state
-after handoff. [Player memory](player-recipe.md#player-memory)
+The 8 KiB foreground arena begins at `0x0304e000` after handoff.
+See the [player memory map](player-recipe.md#player-memory) and
+[v1.1.0 bank measurements](split-slot.md#v110-bank-balance).
 
 See the [split decoder experiments](cap-core.md) for simulator replay and
 handoff context. Verify the paired ELF layout and replay with a module preload.
