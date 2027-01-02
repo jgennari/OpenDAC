@@ -153,6 +153,8 @@ Run `cargo test -p opendac --lib nano_internal_source` for the storage selector.
 
 To match Linux CI on Apple silicon macOS or Ubuntu x86-64, use Rust 1.96.0 and `./scripts/with-mp3-toolchain.sh ./scripts/player.sh build`. The [pinned compiler](docs/development/opt-mp3.md) downloads 1.5–1.9 GB on first use. Run `./scripts/with-mp3-toolchain.sh ./scripts/build-dist.sh --verify` for the verified bundle. See [size measurements and cross-host checks](docs/development/opt-player.md). Direct builds use the local compiler and need a bitcode-aware archiver. See the [MP3 decoder size and playback results](docs/development/0515-decoder-size.md).
 
+Run `./scripts/overlay-proof.sh` to independently link two Cortex-M3 overlays and verify that the resident loader swaps and executes them in the Thumb emulator. See the [overlay ABI and simulator measurements](experiments/overlay/README.md).
+
 The player [shares identical RX code and constants](docs/development/player-recipe.md#identical-rx-folding); firmware must not depend on distinct function or constant addresses as identity.
 
 After `./scripts/player.sh build`, run `./scripts/player-metrics.sh "$(./scripts/player.sh path)"` to compare code, constants and estimated feature sizes with the previous release and replay playback in the simulator. Distribution builds save [the comparison](docs/verification/metrics.md) in `target/dist/firmware/player-size.json`. The [v0.5.7 memory investigation](docs/development/057-memory.md) covers the linked tests and RAM that still needs hardware qualification.
