@@ -686,7 +686,8 @@ fn recho_navigation() {
     n.mount(vec![("probe.wav".into(), wav)]).unwrap();
     let home = run(&mut n);
     assert_ne!(home, [0; 512]);
-    n.input(Event::Rotate(1));
+    // RECHO advances toward SD on an upward roll with the wheel on the right.
+    n.input(Event::Rotate(-1));
     let sd = run(&mut n);
     assert_ne!(home, sd);
     n.input(Event::Play);
