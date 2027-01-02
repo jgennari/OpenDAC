@@ -5,6 +5,10 @@ use crate::signal_store::{self, crc32};
 pub const OFFSET: usize = signal_store::OFFSET + signal_store::BYTES;
 pub const EXTENT: usize = 32 * 1024;
 pub const BYTES: usize = 2 * EXTENT;
+// Slot extents are spaced 32 KiB apart. ABI 1 requires both images to
+// fit the data cache while leaving a separate 16 KiB execution prefix.
+pub const CACHE: usize = EXTENT / 4;
+pub const RUN: usize = EXTENT - CACHE * 2;
 pub const BASE: u32 = 0x0304_0000;
 pub const MAGIC: &[u8; 8] = b"ODPLY130";
 pub const HEADER: usize = 32;
@@ -36,7 +40,7 @@ impl Screen {
         if &header[..4] != b"PLY1"
             || word(header, 4) != 1
             || word(header, 8) != self as u32
-            || !(HEADER + 2..=EXTENT).contains(&len)
+            || !(HEADER + 2..=CACHE).contains(&len)
             || !len.is_multiple_of(2)
             || word(header, 16) != ENTRY
             || word(header, 20) as usize != OFFSET + self.offset()
@@ -65,7 +69,7 @@ impl Screen {
     ) -> bool {
         let row = self.row();
         image.len() == self.length(directory)
-            && (HEADER + 2..=EXTENT).contains(&image.len())
+            && (HEADER + 2..=CACHE).contains(&image.len())
             && image[..HEADER] == directory[row..row + HEADER]
             && image.chunks(256).fold(0, |crc, chunk| {
                 service();

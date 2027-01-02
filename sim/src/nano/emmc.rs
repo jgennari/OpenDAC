@@ -112,6 +112,20 @@ impl SignalBacking {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn staged_word(&self, address: u32) -> Option<u32> {
+        use opendac::playback_store::{BASE, CACHE, EXTENT, RUN};
+        let offset = address.checked_sub(BASE + RUN as u32)? as usize;
+        if offset >= CACHE * 2 {
+            return None;
+        }
+        let part = &self.playback.as_ref()?[offset / CACHE * EXTENT..];
+        let len = u32::from_le_bytes(part[12..16].try_into().unwrap()) as usize;
+        let pos = offset % CACHE;
+        (pos < len.next_multiple_of(SECTOR_BYTES))
+            .then(|| u32::from_le_bytes(part[pos..pos + 4].try_into().unwrap()))
+    }
+
     pub(super) fn populate(&self, image: &mut EmmcImage) {
         let playback = self.playback.as_deref().unwrap_or_default();
         let end = PLAYBACK_STORE_LBA + (playback.len() / SECTOR_BYTES) as u32;

@@ -325,6 +325,10 @@ impl Slot {
             return;
         }
         if !ui.music_open() {
+            #[cfg(all(target_os = "none", feature = "split-player"))]
+            if self.render_screen(ui, frame) {
+                return;
+            }
             ui.render(frame);
             return;
         }
@@ -621,23 +625,6 @@ impl Slot {
         let m = Self::ensure_media(&mut self.media, catalog_ready);
         if self.internal {
             let device = internal::Internal::probe(&mut self.metrics).ok_or(sd::Error::Removed)?;
-            #[cfg(all(target_os = "none", feature = "split-player"))]
-            let device = {
-                let mut device = device;
-                if let Err(opendac_board::emmc::app_slot::Error::Transfer) =
-                    self.window.stage(&mut device)
-                {
-                    // A failed command poisons the controller. Retire it
-                    // before allowing FAT to start on a fresh session.
-                    if !device.release() {
-                        self.session.release(false);
-                        return Err(sd::Error::Invalidated);
-                    }
-                    device =
-                        internal::Internal::probe(&mut self.metrics).ok_or(sd::Error::Removed)?;
-                }
-                device
-            };
             *m.native_card.borrow_mut() = Some(storage::Source::Internal(device));
             self.metrics[0] = 3;
             self.metrics[1] = opendac_board::emmc::USER_END - opendac_board::emmc::USER_START;

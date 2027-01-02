@@ -409,19 +409,40 @@ impl Ui {
     }
 }
 
+const EXTERNAL_SCREENS: bool = cfg!(all(target_os = "none", feature = "playback-screens"));
+fn external_screen(ui: &Ui) -> bool {
+    EXTERNAL_SCREENS
+        && matches!(
+            ui.page,
+            Page::Equalizer
+                | Page::Settings
+                | Page::DisplaySettings
+                | Page::EditWheelPosition
+                | Page::EditSetting
+        )
+}
+
 pub(super) fn render(ui: &Ui, frame: &mut Framebuffer) {
     frame.bytes.fill(0);
     if ui.asleep {
         return;
     }
 
+    if external_screen(ui) {
+        header(frame, b"SCREEN UNAVAILABLE");
+        frame.text(MARGIN, 12, b"PRESS BACK", 1, true);
+        return;
+    }
     let tool = ui.tool();
     match ui.page {
         Page::Home => home(frame, ui),
-        Page::Equalizer => peq::render(frame, ui, &mut || {}),
+        Page::Equalizer if !EXTERNAL_SCREENS => peq::render(frame, ui, &mut || {}),
+        Page::Equalizer => unreachable!(),
         Page::Tools => tool_card(frame, ui),
         Page::Settings | Page::DisplaySettings | Page::EditWheelPosition | Page::EditSetting => {
-            settings(frame, ui, &mut || {})
+            if !EXTERNAL_SCREENS {
+                settings(frame, ui, &mut || {})
+            }
         }
         Page::Tool(Tool::Usb) | Page::UsbStatus => usb(frame, ui),
         Page::Tool(Tool::Notes) => {
@@ -1727,7 +1748,7 @@ fn fold<'a>(s: &str, b: &'a mut [u8]) -> &'a [u8] {
 impl Ui {
     /// Allow a polled audio route to refill its FIFO while rendering.
     pub fn render_during_playback(&self, frame: &mut Framebuffer, service: &mut dyn FnMut()) {
-        if self.asleep {
+        if self.asleep || external_screen(self) {
             self.render(frame);
             return;
         }
@@ -1736,7 +1757,9 @@ impl Ui {
             usb_dac(frame, self, service);
         } else if self.page == Page::Equalizer {
             frame.bytes.fill(0);
-            peq::render(frame, self, service);
+            if !EXTERNAL_SCREENS {
+                peq::render(frame, self, service);
+            }
         } else if self.page == Page::Home {
             frame.bytes.fill(0);
             home_serviced(frame, self, service);
@@ -1745,7 +1768,9 @@ impl Ui {
             Page::Settings | Page::DisplaySettings | Page::EditWheelPosition | Page::EditSetting
         ) {
             frame.bytes.fill(0);
-            settings(frame, self, service);
+            if !EXTERNAL_SCREENS {
+                settings(frame, self, service);
+            }
         } else {
             self.render(frame);
             return;

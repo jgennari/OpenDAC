@@ -11,6 +11,8 @@ pub(super) enum SessionMode {
     LiveTools = 5,
     SdRemount = 6,
     Quiescent = 7,
+    #[cfg(all(target_os = "none", feature = "split-player"))]
+    Screens = 8,
 }
 
 #[derive(Default)]

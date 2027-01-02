@@ -350,6 +350,15 @@ pub(super) fn poison_foreground(nano: &mut Nano) {
     }
 }
 
+// Only the sectors actually staged at boot replace canaries. Check their
+// bytes too, including the zero padding in the final partial sector.
+fn reserved_value(nano: &Nano, address: u32) -> u32 {
+    nano.signal_backing
+        .as_ref()
+        .and_then(|store| store.staged_word(address))
+        .unwrap_or(!address)
+}
+
 pub(super) fn check_reserved(nano: &mut Nano, stage: &str) {
     use opendac::nano_layout::{FOREGROUND_END, FOREGROUND_START};
     let unused = nano.foreground_used.map_or(FOREGROUND_END, |used| {
@@ -358,7 +367,7 @@ pub(super) fn check_reserved(nano: &mut Nano, stage: &str) {
     for address in reserved_words(nano).chain((unused..FOREGROUND_END).step_by(4)) {
         assert_eq!(
             nano.board.read(address, 4).unwrap(),
-            !address,
+            reserved_value(nano, address),
             "reserved RAM changed at {address:#010x} during {stage}"
         );
     }
@@ -460,7 +469,7 @@ fn linked_music_preserves_sysram0_candidate() {
         for address in addresses.clone() {
             assert_eq!(
                 nano.board.read(address, 4).unwrap(),
-                !address,
+                reserved_value(nano, address),
                 "SYSRAM0 canary changed at {address:#010x} during {stage}, slice {slice}"
             );
         }

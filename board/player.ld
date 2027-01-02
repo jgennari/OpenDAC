@@ -21,6 +21,8 @@ SECTIONS {
        USB transport and Loader control in the resident image. */
     .core_a_extension : {
         KEEP(*(.text.companion_entry))
+        /* Screen dispatch and loader run only after companion validation. */
+        *(.text._ZN6player5media7screens*)
         *(.text._ZN7opendac2ui7display* .text._ZN7opendac2ui3peq*)
         *(.text._ZN13opendac_board7library6player5mount*)
         /* Foreground preference restore and save run after extension validation. */

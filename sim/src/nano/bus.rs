@@ -879,16 +879,20 @@ impl Board {
                 self.local_timer().read(address)
             }
             // A virtual firmware slot does not imply an installed user
-            // volume. Only expose the synthetic card during LiveTools (5).
+            // volume. Expose the primary only during LiveTools (5),
+            // playback (2) and the optional screen preload (8).
             // Explicitly mounted cards always use ordinary presence semantics.
             address
                 if address == emmc::BASE + emmc::STATUS && self.slot_only && {
                     use opendac::nano_layout::{CRASH_BASE, CRASH_SESSION_OFFSET};
-                    memory_read(
-                        &self.ram,
-                        (CRASH_BASE + CRASH_SESSION_OFFSET - RAM_BASE) as usize,
-                        4,
-                    ) != Some(5)
+                    !matches!(
+                        memory_read(
+                            &self.ram,
+                            (CRASH_BASE + CRASH_SESSION_OFFSET - RAM_BASE) as usize,
+                            4,
+                        ),
+                        Some(2 | 5 | 8)
+                    )
                 } =>
             {
                 0

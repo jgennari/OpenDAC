@@ -2,7 +2,7 @@
 //! address is stored and the only callback is synchronous audio service.
 #![allow(unsafe_code)]
 use super::{Framebuffer, SessionMode, Slot, Ui, peq_store, ticks};
-use opendac::playback_store::{BASE, BYTES, DIRECTORY, ENTRY, EXTENT, OFFSET, Screen};
+use opendac::playback_store::{BASE, BYTES, CACHE, DIRECTORY, ENTRY, EXTENT, OFFSET, RUN, Screen};
 use opendac::ui::{EqSnapshot, SettingsSnapshot};
 use opendac_board::{emmc::app_slot::PrimarySlot, preferences::peq::Error};
 
@@ -24,26 +24,24 @@ extern "C" fn service(context: u32) {
 }
 
 // Two data-only copies for internal playback. Both execute exclusively
-// at BASE after copying and rechecking. SD demand loads own the full window.
-const CACHE: usize = EXTENT / 4;
-const RUN: usize = EXTENT - CACHE * 2;
+// at BASE after copying and rechecking. SD demand loads write only the execution prefix.
 
 impl Window {
     #[inline(never)]
     pub(super) fn stage(
         &mut self,
-        internal: &mut super::internal::Internal,
+        device: &mut opendac_board::emmc::Emmc<super::Bus>,
     ) -> Result<(), opendac_board::emmc::app_slot::Error> {
         self.staged = false;
         self.ready = None;
         self.report = [0; 6];
         // SAFETY: the exclusive mount transaction precedes FAT and playback.
         let bytes = unsafe { &mut *(BASE as *mut [u8; EXTENT]) };
-        let (run, cache) = bytes.split_at_mut(RUN);
+        let cache = &mut bytes[RUN..];
         let mut slot = PrimarySlot::verify(
-            &mut internal.device,
+            device,
             crate::dynamic::HEADER,
-            (&mut run[..512]).try_into().unwrap(),
+            (&mut cache[..512]).try_into().unwrap(),
         )?;
         for (screen, dst) in Screen::ALL.into_iter().zip(cache.chunks_exact_mut(CACHE)) {
             let len = screen.length(&INDEX);
@@ -68,15 +66,40 @@ impl Window {
 }
 
 impl Slot {
+    // Run after the startup proof and before mounting any user volume.
+    // Failure disables the cached path without preventing normal startup.
+    #[inline(never)]
+    pub(crate) fn preload_screens(&mut self) {
+        if !self.session.acquire(SessionMode::Screens) {
+            return;
+        }
+        let retired = match opendac_board::emmc::Emmc::open_tools(super::Bus::new()) {
+            Ok(mut device) => {
+                let _ = self.window.stage(&mut device);
+                device.release()
+            }
+            Err(retired) => retired,
+        };
+        self.window.staged &= retired;
+        self.session.release(retired);
+    }
+
+    fn screen_service(&mut self, ui: &Ui) {
+        if self.running {
+            self.native_audio(ui, false);
+        }
+    }
+
     #[inline(never)]
     fn restore_screen(&mut self, screen: Screen, ui: &Ui) -> Result<(), peq_store::AccessError> {
         let len = screen.length(&INDEX);
         let paused = ui.transport() == Some(super::Transport::Paused);
         if !self.window.staged
-            || !self
-                .media
-                .as_ref()
-                .is_some_and(|m| m.native.can_browse(paused))
+            || self.running
+                && !self
+                    .media
+                    .as_ref()
+                    .is_some_and(|m| m.native.can_browse(paused))
         {
             return Err(peq_store::AccessError::Busy);
         }
@@ -87,10 +110,10 @@ impl Slot {
         let src = &cache[(screen as usize - 1) * CACHE..][..len];
         for (out, input) in run[..len].chunks_mut(512).zip(src.chunks(512)) {
             out.copy_from_slice(input);
-            self.native_audio(ui, false);
+            self.screen_service(ui);
         }
         unsafe { core::arch::asm!("dsb sy", options(nostack)) };
-        if !screen.matches(&INDEX, &run[..len], || self.native_audio(ui, false)) {
+        if !screen.matches(&INDEX, &run[..len], || self.screen_service(ui)) {
             self.window.staged = false;
             return Err(peq_store::AccessError::Store(Error::Storage));
         }
@@ -104,17 +127,17 @@ impl Slot {
         self.window.ready = None;
         let start = ticks();
         let len = screen.length(&INDEX);
-        let result = if self.internal {
+        let result = if self.window.staged || self.internal || !self.running {
             self.restore_screen(screen, ui)
         } else {
             self.window.staged = false;
             peq_store::with_sd_transaction(self, ui, |internal, admit, _| {
-                if !(34..=EXTENT).contains(&len) || !admit.get() {
+                if !(34..=CACHE).contains(&len) || !admit.get() {
                     return Err(Error::Storage);
                 }
                 // SAFETY: split layout only, synchronous foreground owns this
                 // whole window. No module or IRQ can run here while loading.
-                let window = unsafe { &mut *(BASE as *mut [u8; EXTENT]) };
+                let window = unsafe { &mut *(BASE as *mut [u8; RUN]) };
                 let mut slot = PrimarySlot::verify(
                     &mut internal.device,
                     crate::dynamic::HEADER,
@@ -169,7 +192,7 @@ impl Slot {
 
     #[inline(never)]
     fn call(&mut self, screen: Screen, input: *const (), ui: &Ui, frame: &mut Framebuffer) -> bool {
-        if !self.session.owns(SessionMode::Music) || self.native_fault != 0 {
+        if self.session.blocked() || self.native_fault != 0 {
             return false;
         }
         if self.window.ready != Some(screen) && !self.replace_screen(screen, ui) {
@@ -178,7 +201,7 @@ impl Slot {
         // SAFETY: render_screen selects the matching build-paired type.
         // Service cannot enter the screen scheduler. All borrows end here.
         type Render = unsafe extern "C" fn(*const (), *mut Framebuffer, extern "C" fn(u32), u32);
-        let mut pump = || self.native_audio(ui, false);
+        let mut pump = || self.screen_service(ui);
         let mut callback: &mut dyn FnMut() = &mut pump;
         unsafe {
             let render: Render = core::mem::transmute(BASE + ENTRY);
@@ -204,7 +227,7 @@ impl Slot {
         }
         if let Some(input) = EqSnapshot::capture(ui) {
             if self.call(Screen::Eq, core::ptr::from_ref(&input).cast(), ui, frame) {
-                ui.render_hold_preview_serviced(frame, &mut || self.native_audio(ui, false));
+                ui.render_hold_preview_serviced(frame, &mut || self.screen_service(ui));
                 return true;
             }
         }
