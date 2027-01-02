@@ -10,12 +10,27 @@ pub fn crc32(bytes: &[u8]) -> u32 {
 
 /// Continue a finalized CRC across a bounded chunk. Start with zero.
 pub fn extend_crc32(previous: u32, bytes: &[u8]) -> u32 {
+    // One nibble at a time keeps the table to 64 bytes on the Nano.
+    const TABLE: [u32; 16] = {
+        let mut table = [0; 16];
+        let mut index = 0;
+        while index < 16 {
+            let mut value = index as u32;
+            let mut bit = 0;
+            while bit < 4 {
+                value = (value >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(value & 1));
+                bit += 1;
+            }
+            table[index] = value;
+            index += 1;
+        }
+        table
+    };
     let mut crc = !previous;
     for &b in bytes {
         crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
-        }
+        crc = (crc >> 4) ^ TABLE[(crc & 15) as usize];
+        crc = (crc >> 4) ^ TABLE[(crc & 15) as usize];
     }
     !crc
 }
@@ -68,6 +83,17 @@ pub fn validate(rx: &[u8], store: &[u8]) -> Result<bool, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chunked_crc_matches_standard_vector() {
+        let bytes = b"123456789";
+        for split in 0..=bytes.len() {
+            assert_eq!(
+                extend_crc32(crc32(&bytes[..split]), &bytes[split..]),
+                0xcbf43926
+            );
+        }
+    }
+
     #[test]
     fn pairing() {
         let mut store = [0; BYTES];
