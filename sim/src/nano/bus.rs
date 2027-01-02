@@ -220,6 +220,7 @@ impl Board {
     pub(super) fn load_retail(&mut self, ram: Option<(u32, &[u8])>) -> Result<(), String> {
         self.retail = true;
         self.input.retail = true;
+        self.panel.guest_orientation = true;
         self.ram.append(&mut self.rx);
         self.ram.resize((RETAIL_END - RAM_BASE) as usize, 0);
         if let Some((addr, bytes)) = ram {
