@@ -6,6 +6,7 @@ pub mod device_protocol;
 pub mod metadata;
 pub mod nano_layout;
 pub mod peq;
+pub mod playback_store;
 pub mod player_image;
 pub mod signal;
 pub mod signal_store;
