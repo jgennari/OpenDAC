@@ -6,7 +6,7 @@ fn usage() -> &'static str {
 commands:\n\
   nano <pack|unpack|verify|reference> ...\n\
   player <build|check|bench-check|path> [--bench-gain]\n\
-  player-size <elf> [--snapshot | --report PATH]\n\
+  player-size <elf> [--baseline VERSION] [--snapshot | --budget-snapshot | --report PATH]\n\
   verify-memory <elf> [--profile player]\n\
   verify-loader --elf PATH [--data DIR]\n\
   verify-replay --elf PATH --receipt PATH [--reuse DIST] [--timings PATH]\n\
