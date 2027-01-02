@@ -38,7 +38,18 @@ Send version 1, opcode `0x25`, the little-endian 16-bit sequence and a
 zero payload. The read-only reply echoes the version and sequence with opcode
 `0xa5`. Bytes 4–7 contain `PEQ1`. Fourteen little-endian `u32` words
 start at byte 8. An all-zero word payload means there is no PEQ session
-snapshot. The report remains readable after normal playback retirement.
+snapshot. An uninitialized PEQ renderer can also reply with these exact
+words:
+
+```text
+[0, 0, 0, 0, 0xfff00000, 0, 0, 0, 0, 0, 0, 0, 0, 0x1ffff]
+```
+
+Words 4 and 13 encode the unavailable reserve and deadline metrics. The
+host reports this snapshot as unavailable and marks an otherwise passing
+run incomplete when `--expect-peq-sections` is set. Other nonzero
+payloads with a zero sample rate are invalid. The report remains readable
+after normal playback retirement.
 
 | Word | Meaning |
 | ---: | --- |

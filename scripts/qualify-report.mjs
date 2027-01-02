@@ -28,6 +28,8 @@ const SIGNATURES = new Map([
   [0xa5, "PEQ1"], [0x91, "SD01"],
 ]);
 const UINT32_MAX = 0xffffffff;
+// Firmware packs uninitialized reserve and deadline metrics into words 4 and 13.
+const IDLE_PEQ_WORDS = [0, 0, 0, 0, 0xfff00000, 0, 0, 0, 0, 0, 0, 0, 0, 0x1ffff];
 const wordList = (data, offset, length) =>
   Array.from({ length }, (_, i) => data.readUInt32LE(offset + 4 * i));
 const zeroFrom = (data, offset) => data.subarray(offset).every(byte => byte === 0);
@@ -96,10 +98,14 @@ function decodeTelemetry(data) {
 }
 
 function decodePeq(data) {
+  const words = wordList(data, 8, 14);
+  if (words.every((word, index) => word === IDLE_PEQ_WORDS[index]) || zeroFrom(data, 8)) {
+    return null;
+  }
+
   const [rateHz, stagedRevision, publishedRevision, retiredRevision, status, peakSliceTicks,
     peakBlockTicks, peakServiceTicks, peakPollGapUs, peakPublishUs, peakBlockedUs,
-    outputClips, internalRails, service] = wordList(data, 8, 14);
-  if (!rateHz && zeroFrom(data, 8)) return null;
+    outputClips, internalRails, service] = words;
 
   const mode = status & 0xff;
   const retiredSections = (status >>> 16) & 0xf;

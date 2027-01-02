@@ -38,7 +38,7 @@ test('replay PEQ1 and qualify the retired cascade through the player CLI', t => 
   const replay = join(base, 'peq.trace');
   const cli = fileURLToPath(new URL('./qualify.mjs', import.meta.url));
 
-  function run(label, expectedExit, words, opcode = 0xa5) {
+  function run(label, expectedExit, words, { opcode = 0xa5, missedDeadlines } = {}) {
     peq[1] = opcode;
     words.forEach((word, index) => peq.writeUInt32LE(word, 8 + index * 4));
     const trace = readings.flatMap(line => {
@@ -48,7 +48,16 @@ test('replay PEQ1 and qualify the retired cascade through the player CLI', t => 
       if (seq < 14) return [line];
       reply.writeUInt16LE(seq + 1, 2);
       const row = `${time} ${reply.toString('hex')}`;
-      return seq === 14 ? [`${time} ${peq.toString('hex')}`, row] : [row];
+      if (seq !== 14) return [row];
+      const peqRow = `${time} ${peq.toString('hex')}`;
+      if (missedDeadlines === undefined) return [peqRow, row];
+
+      const profile = Buffer.alloc(64);
+      profile.set([1, 0xa1, 13, 0]);
+      profile.write('PRF1', 4);
+      profile.fill(0xff, 8, 24);
+      profile.writeUInt32LE(missedDeadlines, 20);
+      return [`${time} ${profile.toString('hex')}`, peqRow, row];
     }).join('\n') + '\n';
     writeFileSync(replay, trace);
     const out = join(base, label);
@@ -89,8 +98,25 @@ test('replay PEQ1 and qualify the retired cascade through the player CLI', t => 
   assert.equal(noSession.report.status, 'incomplete');
   assert.equal(noSession.report.analysis.peqAvailability, 'no session');
 
+  const idleWords = [0, 0, 0, 0, 0xfff00000, 0, 0, 0, 0, 0, 0, 0, 0, 0x1ffff];
+  const idle = run('idle-no-eq', 1, idleWords, { missedDeadlines: 0xffffffff });
+  assert.equal(idle.report.status, 'incomplete');
+  assert.equal(idle.report.analysis.traceComplete, true);
+  assert.equal(idle.report.analysis.peq, null);
+  assert.deepEqual(idle.report.analysis.failures, []);
+  assert.match(idle.markdown, /PEQ1 — unavailable \(no session\)/);
+  assert.match(idle.markdown, /Missing PEQ1 evidence at the final playback rate/);
+
+  const malformed = run('idle-with-underflow', 1, idleWords.with(13, 0x3ffff));
+  assert.equal(malformed.report.status, 'fail');
+  assert.match(malformed.report.analysis.failures[0], /invalid PEQ1 payload/);
+
+  const missedDeadline = run('idle-with-missed-deadline', 1, idleWords, { missedDeadlines: 1 });
+  assert.equal(missedDeadline.report.status, 'fail');
+  assert.match(missedDeadline.report.analysis.failures[0], /PRF1 reports 1 missed deadline/);
+
   peq.fill(0, 4);
-  const unsupported = run('unsupported', 1, Array(14).fill(0), 0xff);
+  const unsupported = run('unsupported', 1, Array(14).fill(0), { opcode: 0xff });
   assert.equal(unsupported.report.status, 'incomplete');
   assert.equal(unsupported.report.analysis.peqAvailability, 'unsupported');
 });
