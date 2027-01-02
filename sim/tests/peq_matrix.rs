@@ -276,8 +276,16 @@ fn crc(bytes: &[u8], polynomial: u16, high_bit: u16) -> u16 {
 // board/tests/native_pipeline.rs. Vary the sign and amplitude each block
 // and keep nonzero low bits at both precisions.
 fn flac(rate: u32, bits: u8) -> Track {
+    flac_with_block_size(rate, bits, 512)
+}
+
+fn flac_with_block_size(rate: u32, bits: u8, frames: u16) -> Track {
     const BLOCKS: u8 = 120;
-    const FRAMES: usize = 512;
+    let size_code = match frames {
+        512 => 0x90,
+        2048 => 0xb0,
+        _ => unreachable!(),
+    };
     let rate_code = match rate {
         44_100 => 9,
         48_000 => 10,
@@ -286,17 +294,19 @@ fn flac(rate: u32, bits: u8) -> Track {
         _ => unreachable!(),
     };
     let mut bytes = Vec::from(*b"fLaC\x80\0\0\x22");
-    bytes.extend([2, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend(frames.to_be_bytes()); // Minimum block size.
+    bytes.extend(frames.to_be_bytes()); // Maximum block size.
+    bytes.extend([0; 6]); // Frame sizes are unspecified.
     let stream_info = (u64::from(rate) << 44)
         | (1 << 41)
         | (u64::from(bits - 1) << 36)
-        | (u64::from(BLOCKS) * FRAMES as u64);
+        | (u64::from(BLOCKS) * u64::from(frames));
     bytes.extend(stream_info.to_be_bytes());
     bytes.extend([0; 16]);
     let mut dry = Vec::new();
     for index in 0..BLOCKS {
         let depth_code = if bits == 16 { 8 } else { 12 };
-        let mut frame = vec![0xff, 0xf8, 0x90 | rate_code, 0x10 | depth_code, index];
+        let mut frame = vec![0xff, 0xf8, size_code | rate_code, 0x10 | depth_code, index];
         frame.push(crc(&frame, 7, 128) as u8);
         let mut samples = [0; 2];
         for (channel, word) in samples.iter_mut().enumerate() {
@@ -314,7 +324,7 @@ fn flac(rate: u32, bits: u8) -> Track {
         }
         frame.extend(crc(&frame, 0x8005, 0x8000).to_be_bytes());
         bytes.extend(frame);
-        dry.extend(std::iter::repeat_n(samples, FRAMES));
+        dry.extend(std::iter::repeat_n(samples, usize::from(frames)));
     }
     Track {
         fixture: if bits == 16 {
@@ -635,6 +645,190 @@ fn run_tracks(
     );
     player.assert_stack();
     player.nano.take_emmc().unwrap()
+}
+
+fn replace_playback_screens(
+    player: &mut Player,
+    track: &Track,
+    directory: &[u8; opendac::playback_store::DIRECTORY],
+    mut position: u32,
+) {
+    use Event::{Back, Rotate, Select};
+    use opendac::playback_store::Screen;
+
+    assert_eq!(player.report::<6>(0x26, b"OVL1", 0), [0; 6]);
+    let starts = player.nano.playback_probe().dma_starts;
+    // Logical Select opens the browser from Now Playing. The Nano wheel
+    // hold maps to this action on that screen.
+    for event in [Select, Back, Back, Back, Rotate(3)] {
+        player.input(event);
+        player.nano.run(3_000_000).unwrap();
+    }
+    let mut previous = [0; 6];
+    for (event, screen) in [
+        (Select, Screen::Settings),
+        (Rotate(7), Screen::Settings),
+        (Select, Screen::Eq),
+        (Back, Screen::Settings),
+    ] {
+        let arms = player.nano.playback_probe().dma_arms;
+        player.input(event);
+        player.nano.run(3_000_000).unwrap();
+        let overlay = player.report::<6>(0x26, b"OVL1", 0);
+        let peq = player.report::<14>(0x25, b"PEQ1", 0);
+        let prf = player.report::<4>(0x21, b"PRF1", 0);
+        let active = player.status();
+        eprintln!("{event:?} {screen:?}: OVL1 {overlay:?}, NTV1 {active:?}");
+        let [id, len, crc, ticks, ready, error] = overlay;
+        assert_eq!(
+            (id, len as usize, crc, ready, error),
+            (
+                screen as u32,
+                screen.length(directory),
+                screen.checksum(directory),
+                1,
+                0
+            ),
+            "{event:?} {screen:?}\n{}",
+            panel(player.nano.frame()),
+        );
+        assert!(ticks > 0, "{overlay:?}");
+        if event == Rotate(7) {
+            assert_eq!(overlay, previous, "wheel movement reloaded Settings");
+        }
+        previous = overlay;
+        assert_eq!(
+            (active[0], active[1], active[3]),
+            (2, RATE_96, track.frames()),
+            "{active:?}"
+        );
+        assert_eq!((active[4], active[6], active[9]), (0, 0, 0), "{active:?}");
+        assert!(active[2] > position && active[2] < active[3], "{active:?}");
+        position = active[2];
+
+        assert_peq(track, EqMode::Wet, peq, prf);
+        let probe = player.nano.playback_probe();
+        assert!(probe.tx && probe.stack_floors_intact, "{probe:?}");
+        assert!(probe.dma_arms > arms, "{probe:?}");
+        assert_eq!(probe.dma_starts, starts, "{probe:?}");
+    }
+}
+
+fn run_screen_album(
+    elf: &[u8],
+    disk: EmmcImage,
+    tracks: &[Track; 2],
+    directory: Option<&[u8; opendac::playback_store::DIRECTORY]>,
+) -> (EmmcImage, Vec<u32>) {
+    let media = tracks
+        .iter()
+        .map(|track| (track.name.into(), track.bytes.clone()))
+        .collect();
+    let mut player = Player::boot(elf, disk, media);
+    player.select_first_track();
+    let idle = player.nano.playback_probe();
+    let mut wire = Vec::new();
+    // Capture from the first audible sample through retirement, including
+    // time spent servicing USB reports and all navigation events.
+    player.input(Event::Play);
+    let mut wet = false;
+    let mut status = [0; 14];
+    for _ in 0..200 {
+        player.nano.run(1_000_000).unwrap();
+        status = player.status();
+        assert_eq!((status[4], status[6], status[9]), (0, 0, 0), "{status:?}");
+        if !wet && status[0] == 2 && status[3] == tracks[0].frames() {
+            let peq = player.report::<14>(0x25, b"PEQ1", 0);
+            if peq[3] != 0
+                && peq[1] == peq[3]
+                && peq[2] == peq[3]
+                && peq[4] & 0x000f_ffff == EqMode::Wet.retired_flags()
+            {
+                wet = true;
+                let prf = player.report::<4>(0x21, b"PRF1", 0);
+                assert_peq(&tracks[0], EqMode::Wet, peq, prf);
+                if let Some(directory) = directory {
+                    replace_playback_screens(&mut player, &tracks[0], directory, status[2]);
+                }
+            }
+        }
+        wire.extend(player.nano.drain_wire());
+        player.nano.drain_host();
+        if status[0] == 4 && status[3] == tracks[1].frames() {
+            break;
+        }
+    }
+    assert!(
+        wet,
+        "96 kHz track never retired a wet PEQ block: {status:?}"
+    );
+    assert_eq!(
+        &status[..5],
+        &[4, RATE_96, tracks[1].frames(), tracks[1].frames(), 0],
+        "{status:?}",
+    );
+    assert_eq!((status[6], status[9], status[12]), (0, 0, 0), "{status:?}");
+    let peq = player.report::<14>(0x25, b"PEQ1", 0);
+    let prf = player.report::<4>(0x21, b"PRF1", 0);
+    assert_peq(&tracks[1], EqMode::Wet, peq, prf);
+
+    let probe = player.nano.playback_probe();
+    assert_eq!(probe.dma_starts - idle.dma_starts, 1, "{probe:?}");
+    assert!(
+        !probe.tx && probe.dma_channels == 0 && probe.fifo_empty && probe.cal_idle,
+        "{probe:?}",
+    );
+
+    let start = wire.iter().position(|&word| word != 0).unwrap() & !1;
+    let end = start
+        + tracks
+            .iter()
+            .map(|track| track.dry.len() * 2)
+            .sum::<usize>();
+    assert!(wire.len() >= end, "short album wire capture");
+    let mut offset = start;
+    for track in tracks {
+        let next = offset + track.dry.len() * 2;
+        // Pass only this track's exact span so check_wire cannot skip an
+        // inserted gap at the same-rate boundary.
+        assert!(check_wire(&wire[offset..next], track, EqMode::Wet).is_empty());
+        offset = next;
+    }
+    assert!(
+        wire[end..].len() >= 960 && wire[end..].iter().all(|&word| word == 0),
+        "missing clean EOF wire tail",
+    );
+    player.assert_stack();
+    (player.nano.take_emmc().unwrap(), wire[start..end].to_vec())
+}
+
+#[test]
+#[ignore = "requires the linked PLY1 and PEQ-enabled player ELF"]
+fn linked_peq_96khz_playback_screen_replacement() {
+    use opendac::playback_store;
+    use opendac_xtask::nano::{PLAYER_PROFILE, elf_rx};
+
+    let elf = firmware();
+    // elf_rx validates the file-backed store against its resident directory.
+    let rx = elf_rx(&elf, PLAYER_PROFILE).unwrap();
+    let start = rx
+        .windows(playback_store::MAGIC.len())
+        .position(|bytes| bytes == playback_store::MAGIC)
+        .expect("missing sealed playback screen directory");
+    let directory = rx[start..start + playback_store::DIRECTORY]
+        .try_into()
+        .unwrap();
+
+    let long = flac_with_block_size(RATE_96, 24, 2048);
+    let mut next = streaming_flac_96();
+    next.name = "02.FLAC";
+    let tracks = [long, next];
+    let (disk, control) = run_screen_album(&elf, seed(&elf), &tracks, None);
+    let (_, swapped) = run_screen_album(&elf, disk, &tracks, Some(directory));
+    assert_eq!(swapped.len(), control.len());
+    for (slot, (actual, expected)) in swapped.into_iter().zip(control).enumerate() {
+        assert_eq!(actual, expected, "96 kHz wet I²S slot {slot}");
+    }
 }
 
 fn run_stress_matrix(elf: &[u8], disk: EmmcImage, mode: EqMode) {
