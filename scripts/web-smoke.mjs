@@ -10,6 +10,8 @@ import { pathToFileURL } from 'node:url';
 const [build, playwright, executablePath] = process.argv.slice(2);
 const timeout = 8_000;
 const mount = '/opendac/';
+const edgeUserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    + '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0';
 const mimeTypes = new Map([
     ['.html', 'text/html; charset=utf-8'],
     ['.js', 'text/javascript; charset=utf-8'],
@@ -155,8 +157,9 @@ async function smoke(page, url, errors) {
     }));
     assert.deepEqual(startup, { scroll: 0, focused: false, headerVisible: true },
         'The emulator must leave the header visible at startup');
-    assert.equal(await page.getByRole('navigation', { name: 'Main navigation' })
-        .getByRole('link', { name: 'GitHub' }).getAttribute('href'), 'https://github.com/jgennari/OpenDAC');
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    assert.equal(await nav.getByRole('link', { name: 'GitHub' }).getAttribute('href'),
+        'https://github.com/jgennari/OpenDAC');
     await checkEmulatorControls(page, canvas);
     assert.equal(await page.locator('#firmware-release-error').textContent(), '');
     if (release) {
@@ -168,7 +171,14 @@ async function smoke(page, url, errors) {
         assert.equal(await canvas.getAttribute('data-nano-index'), null);
     }
 
-    await page.locator('.jump').click();
+    const trigger = page.locator('#installer-trigger');
+    const launch = trigger.locator('#installer-launch');
+    assert.equal(await trigger.evaluate(element => element.tabIndex), await launch.isDisabled() ? 0 : -1,
+        'Only a disabled installer should give its wrapper a tab stop');
+
+    const emulatorLink = nav.getByRole('link', { name: 'Emulator', exact: true });
+    assert.equal(await emulatorLink.getAttribute('href'), '#opendac');
+    await emulatorLink.click();
     assert.ok(await canvas.evaluate(element => element === document.activeElement),
         'The emulator link should focus the canvas for keyboard controls');
     if (release) {
@@ -177,6 +187,49 @@ async function smoke(page, url, errors) {
     console.log(release
         ? `PASS: WebAssembly instantiated and ${release} booted automatically`
         : 'PASS: WebAssembly instantiated and waited for a firmware image');
+}
+
+async function smokeInstallerOnEdge(page, url) {
+    await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'usb', { value: { requestDevice() {} } });
+    });
+    await page.goto(url);
+    await page.locator('#firmware-import:enabled').waitFor({ state: 'attached' });
+    // Exercise the browser gate even when the build has no bundled release.
+    await page.evaluate(async () => {
+        const { configureInstaller } = await import('./installer.js');
+        configureInstaller('smoke', new Uint8Array(11 * 1024 * 1024));
+    });
+
+    const header = page.locator('.site-header');
+    const github = header.getByRole('link', { name: 'GitHub', exact: true });
+    const trigger = header.locator('#installer-trigger');
+    const launch = trigger.locator('#installer-launch');
+    const tooltip = trigger.locator('#installer-tooltip');
+    assert.equal((await launch.textContent()).trim(), 'Install on Nano');
+    const installerFollowsGitHub = await github.evaluate(link => {
+        const installer = document.querySelector('#installer-trigger');
+        return Boolean(link.compareDocumentPosition(installer) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    assert.ok(installerFollowsGitHub, 'The installer should follow GitHub in the header');
+    assert.ok(await launch.isDisabled(), 'Edge should disable installation even with WebUSB');
+    assert.equal(await tooltip.getAttribute('role'), 'tooltip');
+    assert.match(await tooltip.textContent(), /desktop Chrome/i);
+    await tooltip.waitFor({ state: 'hidden' });
+    await trigger.hover();
+    await tooltip.waitFor({ state: 'visible' });
+    await page.mouse.move(0, 0);
+    await tooltip.waitFor({ state: 'hidden' });
+    await github.focus();
+    await page.keyboard.press('Tab');
+    assert.ok(await trigger.evaluate(element => element === document.activeElement),
+        'Tab should focus the disabled installer wrapper after GitHub');
+    await tooltip.waitFor({ state: 'visible' });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth),
+        'The header and visible installer tooltip should fit the 360px viewport');
+    await page.keyboard.press('Escape');
+    await tooltip.waitFor({ state: 'hidden' });
+    console.log('PASS: Disabled Edge installer, tooltip, keyboard navigation and narrow header');
 }
 
 async function checkEmulatorControls(page, canvas) {
@@ -228,12 +281,13 @@ try {
         args: ['--mute-audio'],
     });
     const url = `http://127.0.0.1:${server.address().port}${mount}`;
-    for (const [scenario, viewport, hasTouch] of [
+    for (const [scenario, viewport, hasTouch, userAgent] of [
         [smoke, { width: 1280, height: 560 }, false],
         [smoke, { width: 360, height: 740 }, true],
         [(page, url) => smokeDevice(page, url, panelGeometry), { width: 1280, height: 720 }, false],
+        [smokeInstallerOnEdge, { width: 360, height: 740 }, false, edgeUserAgent],
     ]) {
-        const page = await browser.newPage({ viewport, hasTouch, isMobile: hasTouch, deviceScaleFactor: 1 });
+        const page = await browser.newPage({ viewport, hasTouch, isMobile: hasTouch, deviceScaleFactor: 1, userAgent });
         page.setDefaultTimeout(timeout);
         const errors = [];
         observeErrors(page, errors);

@@ -4,22 +4,28 @@ import {prepare} from "./slots.js";
 const slotSize = 11 * 1024 * 1024;
 const backupSize = 2 * slotSize;
 const ui = Object.fromEntries([
-  "launch", "help", "dialog", "title", "version", "close", "intro", "connect",
+  "launch", "trigger", "tooltip", "help", "dialog", "title", "version", "close", "intro", "connect",
   "backup", "backup-title", "backup-help", "download", "file", "confirm-hardware",
   "confirm-risk", "apply", "boot", "boot-title", "boot-help", "restart",
   "reconnect", "reconnect-help", "operation", "progress-label", "progress", "write-help", "status", "error",
 ].map((name) => [name, document.getElementById(`installer-${name}`)]));
 
-const desktopBrowser = /(?:Chrome|Edg)\//.test(navigator.userAgent)
-  && !/Android|Mobile|iPad|iPhone|OPR\/|Vivaldi\//.test(navigator.userAgent)
+const desktopBrowser = /Chrome\//.test(navigator.userAgent)
+  && !/Android|Mobile|iPad|iPhone|Edg|OPR\/|Vivaldi\//.test(navigator.userAgent)
   && !navigator.brave;
 const supported = globalThis.isSecureContext && desktopBrowser
   && typeof navigator.usb?.requestDevice === "function"
   && typeof ui.dialog.showModal === "function";
 const driverHelp = "Your OS may require a compatible USB driver or USB permissions.";
 
-if (!supported) ui.launch.textContent = "Install via desktop Chrome or Edge";
-ui.launch.title = supported ? "First install or restore on Echo Nano HW 1.0.0" : "Requires WebUSB over HTTPS";
+ui.tooltip.textContent = supported
+  ? "Installation requires a verified website release."
+  : "Installation requires desktop Chrome with WebUSB over HTTPS.";
+ui.trigger.addEventListener("focus", () => ui.trigger.classList.remove("dismissed"));
+ui.trigger.addEventListener("pointerenter", () => ui.trigger.classList.remove("dismissed"));
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") ui.trigger.classList.add("dismissed");
+});
 
 let release;
 let phase = "intro";
@@ -33,7 +39,7 @@ let fileRead = 0;
 
 ui.help.textContent = supported
   ? "Installation becomes available when this page verifies an official release. " + driverHelp
-  : "Use desktop Chrome or Edge with WebUSB over HTTPS. " + driverHelp;
+  : "Use desktop Chrome with WebUSB over HTTPS. " + driverHelp;
 
 export function configureInstaller(version, releaseBytes) {
   if (release || !supported) return;
@@ -43,6 +49,9 @@ export function configureInstaller(version, releaseBytes) {
   }
   release = {version, bytes: releaseBytes.slice()};
   ui.help.textContent = "Experimental hardware support for Echo Nano HW 1.0.0. " + driverHelp;
+  ui.trigger.removeAttribute("tabindex");
+  ui.trigger.removeAttribute("aria-describedby");
+  ui.launch.setAttribute("aria-describedby", "installer-help");
   ui.launch.disabled = false;
 }
 

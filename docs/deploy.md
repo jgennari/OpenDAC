@@ -12,7 +12,7 @@ After boot, follow the [unloaded playback routine](verification/nano-bench.md) a
 
 ## Website first install and restore
 
-The [OpenDAC.io](https://opendac.io/) installer has been tested in Chrome with a simulated USB Loader. Physical browser installation and recovery remain unverified. Desktop Chrome or Edge needs WebUSB, permission to claim the interface and a compatible OS driver. Stop if the Loader cannot be identified.
+The [OpenDAC.io](https://opendac.io/) installer has been tested in Chrome with a simulated USB Loader. Physical browser installation and recovery remain unverified. Desktop Chrome needs WebUSB, permission to claim the interface and a compatible OS driver. Stop if the Loader cannot be identified.
 
 1. Check About for **HW 1.0.0 and stock SW 1.6.0**. Charge the Nano, empty the audio jack, eject both mounted drives, disconnect USB and power off. Connect only one Nano.
 2. Select **Install on Nano**. With buttons up and wheel on the left, hold the right end of the rocker while plugging in USB. Release it and choose **Connect and back up**.

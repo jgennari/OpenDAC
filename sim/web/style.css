@@ -68,8 +68,7 @@ a:hover {
 }
 
 .wordmark,
-.site-header nav,
-.jump {
+.site-header nav {
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -105,7 +104,9 @@ a:hover {
 .mark i:nth-child(4) { height: 8px; }
 
 .site-header nav {
-  gap: clamp(0.875rem, 3vw, 2rem);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.5rem clamp(0.625rem, 3vw, 2rem);
   font-size: 0.875rem;
   font-weight: 600;
 }
@@ -143,16 +144,36 @@ a:hover {
   color: var(--muted);
 }
 
-.jump {
-  width: fit-content;
-  min-height: 2.75rem;
-  color: var(--ink);
-  font-size: 0.925rem;
-  font-weight: 700;
+#installer-trigger {
+  position: relative;
+  border-radius: 0.45rem;
 }
 
-.jump span {
-  color: var(--accent);
+#installer-trigger[tabindex] {
+  cursor: help;
+}
+
+#installer-launch:disabled {
+  pointer-events: none;
+}
+
+#installer-tooltip {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  top: 100%;
+  right: 0;
+  width: min(15rem, 74vw);
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.45rem;
+  background: var(--ink);
+  color: white;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+#installer-trigger[tabindex]:is(:hover, :focus):not(.dismissed) #installer-tooltip {
+  display: block;
 }
 
 .instrument {

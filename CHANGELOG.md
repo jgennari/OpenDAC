@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Moved **Install on Nano** to the header and removed the duplicate emulator link. Outside desktop Chrome, the button stays disabled and explains the WebUSB requirement on hover or focus.
+
 ## v1.0.0
 
 OpenDAC 1.0 keeps the v0.7.4 player behavior, including ten-band EQ under **Settings → Equalizer**. Existing music and presets need no conversion.

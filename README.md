@@ -10,7 +10,7 @@ OpenDAC is Rust firmware for the **FiiO SNOWSKY Echo Nano**. The Nano uses a [Ro
 
 [Milestones](https://github.com/jgennari/OpenDAC/milestones) · [Issues](https://github.com/jgennari/OpenDAC/issues) · [Discussions](https://github.com/jgennari/OpenDAC/discussions) · [Live Signal Tools](docs/firmware/live-tools.md) · [Explore the signals](docs/development/audio.md) · [See the hardware results](#on-the-nano)
 
-For an **experimental first install**, open [OpenDAC.io](https://opendac.io/) in desktop Chrome or Edge and choose **Install on Nano**. Read the [backup and restore guide](docs/deploy.md#website-first-install-and-restore) first. The installer supports recognized stock SW 1.6.0 on HW 1.0.0. Browser tests use a simulated Loader. A failed write can leave the Nano unusable.
+For an **experimental first install**, open [OpenDAC.io](https://opendac.io/) in desktop Chrome and choose **Install on Nano**. Read the [backup and restore guide](docs/deploy.md#website-first-install-and-restore) first. The installer supports recognized stock SW 1.6.0 on HW 1.0.0. Browser tests use a simulated Loader. A failed write can leave the Nano unusable.
 
 ## Player screens
 

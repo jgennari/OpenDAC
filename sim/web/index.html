@@ -19,8 +19,12 @@
       OpenDAC
     </a>
     <nav aria-label="Main navigation">
-      <a href="#emulator">Emulator</a>
+      <a href="#opendac">Emulator</a>
       <a href="https://github.com/jgennari/OpenDAC">GitHub</a>
+      <span id="installer-trigger" tabindex="0" aria-describedby="installer-tooltip">
+        <button id="installer-launch" type="button" aria-describedby="installer-tooltip" disabled>Install on Nano</button>
+        <span id="installer-tooltip" role="tooltip">Installation requires desktop Chrome with WebUSB and a verified release.</span>
+      </span>
     </nav>
   </header>
 
@@ -29,8 +33,6 @@
       <h1 id="page-title">Echo Nano firmware</h1>
       <div class="intro-copy">
         <p>Independent, experimental firmware for the FiiO SNOWSKY Echo Nano.</p>
-        <a class="jump" href="#opendac">Try the emulator <span aria-hidden="true">↓</span></a>
-        <button id="installer-launch" type="button" aria-describedby="installer-help" disabled>Install on Nano</button>
       </div>
     </section>
 
@@ -80,7 +82,7 @@
             <button id="firmware-run" type="button" disabled>Run</button>
             <button id="firmware-restart" type="button" disabled>Restart</button>
           </div>
-          <p id="installer-help">Installation needs a verified website release and WebUSB in desktop Chrome or Edge. Your OS may require a compatible USB driver or USB permissions.</p>
+          <p id="installer-help">Installation needs a verified website release and WebUSB in desktop Chrome. Your OS may require a compatible USB driver or USB permissions.</p>
           <output id="firmware-import-status" class="firmware-status" aria-live="polite"></output>
           <output id="firmware-error" class="firmware-status firmware-error" role="alert"></output>
         </div>
