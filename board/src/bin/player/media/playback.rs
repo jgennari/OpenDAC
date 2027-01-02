@@ -393,6 +393,10 @@ impl Slot {
     }
 
     pub fn overlay_profile(&self) -> [u32; 6] {
+        #[cfg(all(target_os = "none", feature = "split-player"))]
+        if self.session.owns(SessionMode::Music) {
+            return self.window.report;
+        }
         self.media.as_ref().map_or([0; 6], |m| m.native.overlay)
     }
 
@@ -753,6 +757,10 @@ impl Slot {
 
     pub fn native_render(&mut self, ui: &Ui, frame: &mut opendac::ui::Framebuffer, stop: bool) {
         if self.retaining(ui, frame) {
+            return;
+        }
+        #[cfg(all(target_os = "none", feature = "split-player"))]
+        if !stop && !ui.music_open() && self.render_screen(ui, frame) {
             return;
         }
         let m = self.media.as_mut().unwrap();

@@ -13,6 +13,7 @@ PHDRS {
     image PT_LOAD FLAGS(5);
 }
 SECTIONS {
+    .play_store 0 (INFO) : { KEEP(*(.play_store)) } :NONE
     .sig_store 0 (INFO) : { KEEP(*(.sig_store)) } :NONE
     .sig_header 0 (INFO) : { KEEP(*(.sig_header)) } :NONE
     __stack_floor = ORIGIN(STACK);

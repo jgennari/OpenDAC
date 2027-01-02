@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const [elf, binary] = process.argv.slice(2).map((path) => readFileSync(path));
+const playback = process.argv[4] === "--playback";
+const [elf, binary] = process.argv.slice(2, 4).map((path) => readFileSync(path));
 const u16 = (offset) => elf.readUInt16LE(offset);
 const u32 = (offset) => elf.readUInt32LE(offset);
-const base = 0x03018000;
-const limit = 16 * 1024;
+const base = playback ? 0x03040000 : 0x03018000;
+const limit = (playback ? 32 : 16) * 1024;
 // Baseline from native_readahead_uses_only_its_share_of_the_reserve.
-assert(base >= 0x0301798c && base + limit <= 0x0301f3fc, "window must fit the PCM reserve");
+if (!playback) assert(base >= 0x0301798c && base + limit <= 0x0301f3fc, "window must fit the PCM reserve");
 assert.equal(elf.subarray(0, 7).toString("hex"), "7f454c46010101");
 assert.equal(u16(16), 2, "must be an executable ELF");
 assert.equal(u16(18), 40, "must be ARM");

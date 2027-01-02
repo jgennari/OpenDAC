@@ -709,3 +709,41 @@ fn peq_listener_selects_all_bands_from_list_and_graph() {
         gesture(&mut nano, Back, "return to the band list");
     }
 }
+
+#[test]
+#[ignore = "requires the linked PLY1 player"]
+fn playback_screen_replacement() {
+    use Event::{Back, Rotate, Select};
+    let image = player_image();
+    let mut nano = boot(&image, EmmcImage::formatted());
+    nano.device_enumerate().unwrap();
+    start(&mut nano);
+    assert_bypass(&capture(&mut nano, "start"), "start");
+    for phase in ["browse", "Files", "Library", "Home"] {
+        gesture(&mut nano, Back, phase);
+    }
+    gesture(&mut nano, Rotate(3), "Settings");
+    for (i, (event, id)) in [(Select, 1), (Rotate(7), 1), (Select, 2), (Back, 1)]
+        .into_iter()
+        .enumerate()
+    {
+        gesture(&mut nano, event, "swap");
+        assert_bypass(&capture(&mut nano, "overlay"), "overlay");
+        let mut request = [0; 64];
+        request[..4].copy_from_slice(&[1, 0x26, i as u8 + 1, 0]);
+        let reply = nano.device_exchange(&request).unwrap();
+        assert_eq!(&reply[4..8], b"OVL1");
+        let report: [u32; 6] = core::array::from_fn(|j| {
+            u32::from_le_bytes(reply[8 + 4 * j..12 + 4 * j].try_into().unwrap())
+        });
+        eprintln!(
+            "{event:?} {report:?} {:?}",
+            nano.stack_watermarks().unwrap()
+        );
+        assert_eq!((report[0], report[4], report[5]), (id, 1, 0));
+        if id == 1 {
+            require_text(&nano, "SETTINGS", 2, 0, 1, false);
+        }
+        nano.drain();
+    }
+}

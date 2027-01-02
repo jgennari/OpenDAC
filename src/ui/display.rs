@@ -3,6 +3,7 @@ use super::{Directory, NOTES, Page, Tool, Transport, Ui, nearest_note};
 use super::{HomeItem, LiveTool, SETTINGS, UsbDacCause, UsbMode, UsbStatus};
 use crate::signal::Signal;
 use crate::signal::{BENCH_DURATION_MS, bench_stage_label};
+pub use peq::EqSnapshot;
 
 mod battery;
 pub(super) use battery::badge_changed as battery_badge_changed;
@@ -27,6 +28,7 @@ const RIGHT: usize = WIDTH - MARGIN;
 
 /// A packed 128 × 32 monochrome framebuffer.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[repr(transparent)]
 pub struct Framebuffer {
     bytes: [u8; STRIDE * HEIGHT],
 }

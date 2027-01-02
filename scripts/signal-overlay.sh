@@ -20,10 +20,23 @@ export RUSTFLAGS="--remap-path-prefix=$PWD=/opendac -C embed-bitcode=yes"
 cargo build --offline --locked -p opendac --lib --release --target "$target" --target-dir "$out/library"
 lib="$out/library/$target/release"
 
-for name in sustained finite; do
+if [[ ${1:-} == --build-player ]]; then
+    modules=(sustained finite settings eq)
+else
+    modules=(sustained finite)
+fi
+for name in "${modules[@]}"; do
+    source_dir="$src"
+    symbol=signal_family
+    audit=--signal
+    if [[ $name == settings || $name == eq ]]; then
+        source_dir="$PWD/board/playback-overlay"
+        symbol=screen_id
+        audit=--playback
+    fi
     case "$name" in
-        sustained) family=1 ;;
-        finite) family=2 ;;
+        sustained|settings) family=1 ;;
+        finite|eq) family=2 ;;
     esac
     for suffix in '' .repeat; do
         image="$out/$name$suffix"
@@ -31,18 +44,18 @@ for name in sustained finite; do
             -C codegen-units=1 -C lto=fat --remap-path-prefix "$PWD=/opendac" \
             --cfg "overlay_$name" -L "dependency=$lib/deps" \
             --extern "opendac=$lib/libopendac.rlib" \
-            -C "link-arg=-T$src/module.ld" -C "link-arg=--defsym=signal_family=$family" \
-            "$src/module.rs" -o "$image.elf"
+            -C "link-arg=-T$source_dir/module.ld" -C "link-arg=--defsym=$symbol=$family" \
+            "$source_dir/module.rs" -o "$image.elf"
         "$llvm/llvm-objcopy" -O binary "$image.elf" "$image.bin"
     done
     cmp "$out/$name.bin" "$out/$name.repeat.bin"
     cmp "$out/$name.elf" "$out/$name.repeat.elf"
     rm "$out/$name.repeat.elf" "$out/$name.repeat.bin"
-    node "$src/audit.mjs" "$out/$name.elf" "$out/$name.bin"
+    node "$src/audit.mjs" "$out/$name.elf" "$out/$name.bin" "$audit"
 done
 
 export RUSTFLAGS="--remap-path-prefix=$PWD=/opendac"
-if [[ ${1:-} == --build-only ]]; then exit 0; fi
+if [[ ${1:-} == --build-only || ${1:-} == --build-player ]]; then exit 0; fi
 export SIGNAL_OVERLAY_DIR="$out"
 cargo test --offline --locked --release --manifest-path "$src/Cargo.toml" \
     --target-dir "$out/host" -- --nocapture

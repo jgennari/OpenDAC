@@ -1,9 +1,5 @@
-// The snapshot API is staged for reexport by the overlay integration.
-#[allow(dead_code)]
 mod capture;
-#[allow(dead_code)]
 mod renderer;
-#[allow(unused_imports)]
 pub use renderer::EqSnapshot;
 
 use super::{Framebuffer, Ui, caption, decimal, ink, measure};

@@ -123,12 +123,12 @@ impl Recipe {
         command
     }
 
-    fn prepare_signals(&self) -> Result<(), Failure> {
+    fn prepare_overlays(&self) -> Result<(), Failure> {
         use opendac::signal_store::{self, BYTES, EXTENT};
         run(Command::new("bash")
             .current_dir(&self.root)
             .arg("scripts/signal-overlay.sh")
-            .arg("--build-only")
+            .arg("--build-player")
             .env_remove("CARGO_ENCODED_RUSTFLAGS")
             .env_remove("RUSTC_WORKSPACE_WRAPPER"))?;
         let dir = self.root.join("target/signal-overlay");
@@ -141,7 +141,19 @@ impl Recipe {
             catalog.extend_from_slice(&signal_store::crc32(&data).to_le_bytes());
         }
         signal_store::validate(&catalog, &store).map_err(str::to_string)?;
+        use opendac::playback_store as play;
+        let mut screens = vec![0; play::BYTES];
+        for (screen, file) in play::Screen::ALL
+            .into_iter()
+            .zip(["settings.bin", "eq.bin"])
+        {
+            let bytes = read_bounded(&dir.join(file), play::EXTENT)?;
+            screens[screen.offset()..][..bytes.len()].copy_from_slice(&bytes);
+        }
+        let directory = play::directory(&screens).map_err(str::to_string)?;
         for (name, data) in [
+            ("play_store", screens),
+            ("directory", directory.to_vec()),
             ("store", store),
             ("catalog", catalog),
             ("header", nano::signal_header().to_vec()),
@@ -155,7 +167,7 @@ impl Recipe {
     }
 
     fn build(&self) -> Result<(), Failure> {
-        self.prepare_signals()?;
+        self.prepare_overlays()?;
         let dir = self.build_dir();
         let worker_dir = dir.join("worker");
         run(self

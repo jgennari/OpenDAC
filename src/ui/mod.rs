@@ -11,7 +11,7 @@ use crate::signal::BENCH_DURATION_MS;
 use crate::signal::Signal;
 
 pub use display::{
-    Framebuffer, MusicList, MusicRow, ReadFeedback, SettingsSnapshot, music_characters,
+    EqSnapshot, Framebuffer, MusicList, MusicRow, ReadFeedback, SettingsSnapshot, music_characters,
     readable_music_label, same_music_label,
 };
 

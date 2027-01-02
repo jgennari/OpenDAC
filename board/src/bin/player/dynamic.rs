@@ -19,7 +19,7 @@ static STORE: [u8; 32768] = *include_bytes!("../../../../target/signal-overlay/s
 #[used]
 #[unsafe(link_section = ".sig_header")]
 static HOST_HEADER: [u8; 512] = *include_bytes!("../../../../target/signal-overlay/header");
-static HEADER: &[u8; 512] = include_bytes!("../../../../target/signal-overlay/header");
+pub(crate) static HEADER: &[u8; 512] = include_bytes!("../../../../target/signal-overlay/header");
 static CATALOG: [u8; 24] = *include_bytes!("../../../../target/signal-overlay/catalog");
 
 const STATE: usize = 0x0301f400;

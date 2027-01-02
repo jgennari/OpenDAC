@@ -136,8 +136,14 @@ fn render_music(
     ui.render_music_rows_serviced(frame, [""; 4], service);
 }
 
+#[cfg(all(target_os = "none", feature = "split-player"))]
+#[path = "media/screens.rs"]
+mod screens;
+
 #[derive(Default)]
 pub struct Slot {
+    #[cfg(all(target_os = "none", feature = "split-player"))]
+    window: screens::Window,
     pub(super) session: Session,
     pub(super) reading: opendac::ui::ReadFeedback,
     media: Option<&'static mut Media>,
