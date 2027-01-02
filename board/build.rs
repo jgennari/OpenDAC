@@ -1,6 +1,7 @@
 use opendac::nano_layout as layout;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(opendac_experimental_app_slot)");
     println!("cargo:rerun-if-changed=player.ld");
     println!("cargo:rerun-if-changed=cal.ld");
     println!("cargo:rerun-if-changed=split-player.ld");

@@ -145,8 +145,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libudev-dev pkg-config
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-          cargo fetch --locked --target x86_64-unknown-linux-gnu
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview --target thumbv7m-none-eabi
+          cargo fetch --locked --target x86_64-unknown-linux-gnu --target thumbv7m-none-eabi
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
       - name: Resolve the linked player path
         run: |
           elf=$(./scripts/player.sh path)
@@ -156,6 +159,15 @@ jobs:
         with:
           name: player-elf
           path: ${{ env.PLAYER_ELF_DIR }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: opendac-player-${{ env.VERSION }}
+          path: target/overlay-base
+      - name: Exercise executable overlays on Virtual Nano
+        run: |
+          stem="opendac-player-$VERSION"
+          unzip -p "target/overlay-base/$stem.zip" "$stem.bin" > target/overlay-base/player.bin
+          ./scripts/slot-overlay.sh target/overlay-base/player.bin
       - name: Verify the linked player image
         env:
           PLAYER_MEMORY_TEST_ELF: ${{ env.PLAYER_ELF }}

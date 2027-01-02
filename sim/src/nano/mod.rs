@@ -715,3 +715,6 @@ fn nanofi_navigation() {
     nano.run(30_000_000).unwrap();
     assert_ne!(home, *nano.frame());
 }
+
+#[cfg(test)]
+mod slot_overlay;

@@ -1,9 +1,6 @@
 //! SDMMC1 on the Nano. Normal I/O is limited to the validated FAT32 partition.
 //! Controller setup follows RKNanoD TRM chapters 3, 4 and 11.
 
-// This opt-in stays local to the driver and is never set by the player build.
-#![allow(unexpected_cfgs)]
-
 use crate::sd::Registers;
 
 #[cfg(any(test, opendac_experimental_app_slot))]
