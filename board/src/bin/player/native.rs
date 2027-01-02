@@ -69,11 +69,21 @@ struct Arena {
 // workspace without adding padding to the DMA scratch or moving the input.
 const LIVE_ALIGN: usize = align_of::<Live>();
 const INPUT_OFFSET: usize = core::mem::offset_of!(Arena, input);
-const LIVE_OFFSET: usize = INPUT_OFFSET.next_multiple_of(LIVE_ALIGN) - INPUT_OFFSET;
+const LIVE_OFFSET: usize = INPUT_OFFSET.next_multiple_of(LIVE_ALIGN);
+const ARENA_BASE: usize = opendac::nano_layout::CODEC_BASE as usize;
+
+// Keep this range free of native Tools accesses after the shared arena proof.
+// Music and USB retain their existing arena ownership.
+const TOOLS_WINDOW_START: usize = 0x0301_8000;
+const TOOLS_WINDOW_END: usize = 0x0301_c000;
 
 const _: () = assert!(
-    (opendac::nano_layout::CODEC_BASE as usize).is_multiple_of(LIVE_ALIGN)
-        && LIVE_OFFSET + size_of::<Live>() <= source::BYTES
+    ARENA_BASE.is_multiple_of(LIVE_ALIGN)
+        && LIVE_OFFSET + size_of::<Live>() <= INPUT_OFFSET + source::BYTES
+        && ARENA_BASE + size_of::<Scratch>() <= TOOLS_WINDOW_START
+        && TOOLS_WINDOW_START == ARENA_BASE + opendac::nano_layout::USB_BYTES as usize
+        && TOOLS_WINDOW_END <= ARENA_BASE + LIVE_OFFSET
+        && ARENA_BASE + LIVE_OFFSET == 0x0301_f400
         && core::mem::offset_of!(Scratch, buffers) == 0
         && align_of::<Peq>() == 8
         && core::mem::offset_of!(Scratch, peq) + size_of::<Peq>() == size_of::<Scratch>()
@@ -495,14 +505,14 @@ impl Player {
             return Err(4);
         }
 
+        let music = !matches!(plan, TrackPlan::Tool(_));
+
         // SAFETY: this player exclusively owns the clock tree during startup.
         #[expect(unsafe_code)]
         let clock_io = unsafe { playback::Mmio::new() };
         let mut clocks = playback::Controller::from_idle(clock_io).map_err(|_| 5u8)?;
 
-        let local = !matches!(plan, TrackPlan::Tool(_));
-
-        let rx = if local {
+        let rx = if music {
             // SAFETY: the handoff was validated and the caller reserves Core B RAM.
             #[expect(unsafe_code)]
             let prepared = unsafe { hardware::prepare_local_rx(handoff) };
@@ -549,30 +559,39 @@ impl Player {
 
         self.rx = rx;
         self.launch(plan)?;
-        // SAFETY: the caller excludes the USB arena overlay.
-        // Initialize before creating any references. All subsequent borrows
-        // are of disjoint fields. Core B uses its own workspace and mailbox.
+        // SAFETY: the caller excludes the USB arena overlay. Music initializes
+        // the full arena before borrowing its fields. Tools clears only the shared
+        // scratch; install_source initializes Live separately.
         #[expect(unsafe_code)]
         unsafe {
-            arena.write_bytes(0, 1)
+            if music {
+                arena.write_bytes(0, 1);
+            } else {
+                scratch.write_bytes(0, 1);
+            }
         };
         timing::rebase();
 
-        let linked = matches!(plan, TrackPlan::Tool(_)) || mode.allows_linked_dma();
+        let linked = !music || mode.allows_linked_dma();
 
         // SAFETY: the PEQ field is disjoint from DMA buffers and staging.
         #[expect(unsafe_code)]
         let peq = unsafe { Peq::init(&mut (*scratch).peq) };
-        if !matches!(plan, TrackPlan::Tool(_)) {
+        if music {
             peq.rate = self.rate_hz;
         }
         let render = if linked {
-            // SAFETY: linked DMA owns the storage union. The renderer borrows
-            // staging and reserve separately from the IRQ context.
+            // SAFETY: linked DMA owns the storage union. Staging and the
+            // music-only reserve are disjoint from the IRQ context.
             #[expect(unsafe_code)]
             unsafe {
                 irq::Stream::attach(&mut (*scratch).io, dma_rate).map(|stream| {
-                    Render::new_linked(stream, &mut (*scratch).staged, &mut (*arena).reserve, peq)
+                    let staged = &mut (*scratch).staged;
+                    if music {
+                        Render::new_linked(stream, staged, &mut (*arena).reserve, peq)
+                    } else {
+                        Render::new_tools(stream, staged, peq)
+                    }
                 })
             }
         } else {
@@ -653,14 +672,11 @@ impl Player {
                 self.source = Some(source::Source::new(input, end));
             }
             TrackPlan::Tool(signal) => {
-                // SAFETY: only the tool owns the input field. LIVE_OFFSET locates
-                // an aligned slot within it, initialized before borrowing Live.
+                // SAFETY: LIVE_OFFSET locates the aligned Live slot in the arena.
+                // Initialize and borrow only that slot during Tools.
                 #[expect(unsafe_code)]
                 let live = unsafe {
-                    let ptr = (&raw mut (*arena).input)
-                        .cast::<u8>()
-                        .add(LIVE_OFFSET)
-                        .cast::<Live>();
+                    let ptr = arena.cast::<u8>().add(LIVE_OFFSET).cast::<Live>();
                     ptr.write(tool.unwrap());
                     &mut *ptr
                 };
@@ -1277,9 +1293,15 @@ mod image_symbols {
     use super::*;
 
     core::arch::global_asm!(
-        ".global __native_input_size",
+        ".global __native_input_size, __native_reserve_frames, __native_live_start, __native_live_end",
         ".set __native_input_size, {bytes}",
+        ".set __native_reserve_frames, {frames}",
+        ".set __native_live_start, {live_start}",
+        ".set __native_live_end, {live_end}",
         bytes = const source::BYTES,
+        frames = const RESERVE_FRAMES,
+        live_start = const ARENA_BASE + LIVE_OFFSET,
+        live_end = const ARENA_BASE + LIVE_OFFSET + size_of::<Live>(),
     );
 
     core::arch::global_asm!(

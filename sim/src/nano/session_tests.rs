@@ -366,6 +366,74 @@ pub(super) fn check_reserved(nano: &mut Nano, stage: &str) {
 
 #[test]
 #[ignore = "requires a freshly linked player ELF"]
+fn linked_tools_leaves_future_window_intact() {
+    const START: u32 = 0x0301_8000;
+    const END: u32 = 0x0301_c000;
+
+    let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
+    let mut nano = Nano::load(&data).unwrap();
+    nano.enable_stack_measurement();
+    nano.device_enumerate().unwrap();
+    nano.run(16_000_000).unwrap();
+    let mut seq = 1;
+    for event in [Event::Rotate(1), Event::Select, Event::Select] {
+        control_input(&mut nano, &mut seq, event);
+    }
+
+    // The first start runs the full arena proof. Seed the window only after
+    // that one-time probe, when the same-boot restart can reuse its result.
+    let expected: Vec<_> = (START..END).step_by(4).map(|address| !address).collect();
+    let check_window = |nano: &mut Nano, stage: &str| {
+        for (address, &value) in (START..END).step_by(4).zip(&expected) {
+            assert_eq!(
+                nano.board.read(address, 4).unwrap(),
+                value,
+                "{stage} changed {address:#010x}"
+            );
+        }
+    };
+    for pass in 0..2 {
+        nano.drain_wire();
+        control_input(&mut nano, &mut seq, Event::Play);
+        if pass == 1 {
+            check_window(&mut nano, "Tools start");
+        }
+        assert!(
+            (0..120).any(|_| {
+                nano.run(250_000).unwrap();
+                nano.drain_wire().iter().any(|&word| word != 0) && nano.codec_unmuted()
+            }),
+            "Tools did not reach audible PCM on pass {pass}"
+        );
+        assert_eq!(owner(&mut nano), 5, "LiveTools reservation");
+        assert!(nano.board.cal_reset_asserted(), "Tools released CAL reset");
+        if pass == 1 {
+            check_window(&mut nano, "Tools PCM");
+        }
+
+        control_input(&mut nano, &mut seq, Event::Back);
+        nano.run(16_000_000).unwrap();
+        audio_retired(&mut nano);
+        assert_eq!(owner(&mut nano), 1, "Control reservation");
+        if pass == 0 {
+            for (address, &value) in (START..END).step_by(4).zip(&expected) {
+                nano.board.write(address, 4, value).unwrap();
+            }
+        } else {
+            check_window(&mut nano, "Tools retirement");
+        }
+    }
+
+    let peaks = nano.stack_watermarks().unwrap();
+    println!("Tools restart: {peaks:?}");
+    use opendac_xtask::metrics::{MIN_STACK_FREE_BYTES, MSP_BYTES, PSP_BYTES};
+    assert!((1..=MSP_BYTES - MIN_STACK_FREE_BYTES).contains(&peaks.msp_peak_bytes));
+    assert!((1..=PSP_BYTES - MIN_STACK_FREE_BYTES).contains(&peaks.psp_peak_bytes));
+    assert!(nano.playback_probe().stack_floors_intact);
+}
+
+#[test]
+#[ignore = "requires a freshly linked player ELF"]
 fn linked_music_usb_file_usb_dac_music_handoff() {
     let data = std::fs::read(opendac_xtask::player::test_image()).unwrap();
     for dedicated in [true, false] {

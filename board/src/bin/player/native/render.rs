@@ -34,7 +34,7 @@ pub(super) struct Render {
     irq_snapshot: opendac_board::i2s::dma::chain::rolling::Snapshot,
     staged: &'static mut Staging,
     filled: usize,
-    reserve: Ring<'static, RESERVE_FRAMES>,
+    reserve: Option<Ring<'static, RESERVE_FRAMES>>,
     buffered: bool,
     pub(super) submissions: u32,
     pub(super) error: u32,
@@ -64,7 +64,7 @@ impl Render {
         Self::init(
             Transport::Direct(dma),
             staged,
-            reserve,
+            Some(Ring::new(reserve)),
             #[cfg(target_arch = "arm")]
             peq,
         )
@@ -75,15 +75,24 @@ impl Render {
         irq: super::irq::Stream,
         staged: &'static mut Staging,
         reserve: &'static mut Reserve,
-        #[cfg(target_arch = "arm")] peq: &'static mut Peq,
+        peq: &'static mut Peq,
     ) -> Self {
-        Self::init(Transport::Irq(irq), staged, reserve, peq)
+        Self::init(Transport::Irq(irq), staged, Some(Ring::new(reserve)), peq)
+    }
+
+    #[cfg(target_arch = "arm")]
+    pub(super) fn new_tools(
+        irq: super::irq::Stream,
+        staged: &'static mut Staging,
+        peq: &'static mut Peq,
+    ) -> Self {
+        Self::init(Transport::Irq(irq), staged, None, peq)
     }
 
     fn init(
         dma: Transport,
         staged: &'static mut Staging,
-        reserve: &'static mut Reserve,
+        reserve: Option<Ring<'static, RESERVE_FRAMES>>,
         #[cfg(target_arch = "arm")] peq: &'static mut Peq,
     ) -> Self {
         Self {
@@ -92,7 +101,7 @@ impl Render {
             irq_snapshot: Default::default(),
             staged,
             filled: 0,
-            reserve: Ring::new(reserve),
+            reserve,
             buffered: false,
             submissions: 0,
             error: 0,
@@ -211,7 +220,7 @@ impl Render {
         #[cfg(target_arch = "arm")]
         return core::mem::take(&mut self.source_peaks);
         #[cfg(not(target_arch = "arm"))]
-        self.reserve.take_peaks()
+        self.reserve.as_mut().map_or([0; 2], Ring::take_peaks)
     }
 
     pub(super) fn frames(&self) -> u32 {
@@ -285,7 +294,8 @@ impl Render {
         let [reserve, misses] = profile;
         if !eof {
             const _: () = assert!(RESERVE_FRAMES + BLOCK_FRAMES < u16::MAX as usize);
-            let frames = (RESERVE_FRAMES - self.reserve.free() + self.filled) as u16;
+            let frames =
+                (RESERVE_FRAMES - self.reserve.as_ref().unwrap().free() + self.filled) as u16;
             *reserve = (*reserve).min(frames);
             self.peq.sample_published(self.completed);
         }
@@ -300,7 +310,11 @@ impl Render {
     }
 
     pub(super) fn has_pcm(&self) -> bool {
-        self.filled != 0 || self.reserve.free() != RESERVE_FRAMES
+        self.filled != 0
+            || self
+                .reserve
+                .as_ref()
+                .is_some_and(|ring| ring.free() != RESERVE_FRAMES)
     }
 
     /// Keep the ring and staged PCM untouched until verified unmute. Wait
@@ -333,12 +347,12 @@ impl Render {
     fn buffer(&mut self, eof: bool) -> bool {
         // Between validated FLAC frames the decoder can publish nothing.
         // Start or resume with nearly a full ring (short files use EOF).
-        self.buffered |= eof || self.reserve.free() < PCM_FRAMES;
+        self.buffered |= eof || self.reserve.as_ref().unwrap().free() < PCM_FRAMES;
         self.buffered
     }
 
     pub(super) fn push_pcm(&mut self, pcm: &[[i32; 2]]) -> bool {
-        if !self.reserve.push(pcm) {
+        if !self.reserve.as_mut().is_some_and(|ring| ring.push(pcm)) {
             return false;
         }
         self.accepted = self.accepted.saturating_add(pcm.len() as u32);
@@ -347,11 +361,15 @@ impl Render {
 
     #[cfg(target_arch = "arm")]
     pub(super) fn browse_reserve(&self) -> bool {
-        self.reserve.free() <= RESERVE_FRAMES / 2
+        self.reserve
+            .as_ref()
+            .is_some_and(|ring| ring.free() <= RESERVE_FRAMES / 2)
     }
 
     pub(super) fn refresh_reserve(&self) -> bool {
-        RESERVE_FRAMES - self.reserve.free() >= 2 * BLOCK_FRAMES
+        self.reserve
+            .as_ref()
+            .is_some_and(|ring| RESERVE_FRAMES - ring.free() >= 2 * BLOCK_FRAMES)
     }
 
     #[inline(never)]
@@ -391,7 +409,8 @@ impl Render {
         };
         let old_filled = self.filled;
         let limit = limit.min(BLOCK_FRAMES - old_filled);
-        let count = self.reserve.pop(&mut self.staged[old_filled..][..limit]);
+        let reserve = self.reserve.as_mut().unwrap();
+        let count = reserve.pop(&mut self.staged[old_filled..][..limit]);
         self.filled += count;
         if count != 0 {
             self.peq.stage(count, old_filled == 0);
@@ -399,7 +418,7 @@ impl Render {
         #[cfg(target_arch = "arm")]
         if let Transport::Irq(irq) = &mut self.dma {
             irq.producer.permit_silence(false);
-            let remaining = RESERVE_FRAMES - self.reserve.free();
+            let remaining = RESERVE_FRAMES - reserve.free();
             let final_block = eof && remaining == 0;
             if !irq.producer.available() {
                 self.peq.unavailable = self.peq.unavailable.saturating_add(1);
