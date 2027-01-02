@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+mod chassis_preference;
 mod device;
 mod firmware_ui;
 mod input;
@@ -312,12 +313,21 @@ impl DesktopInput {
     }
     fn firmware_selected(&mut self) {
         self.device = None;
+        self.restore_orientation();
         self.target_open = false;
         self.cancel_gesture();
+    }
+    fn restore_orientation(&mut self) {
+        self.orientation = self
+            .firmware
+            .active_key()
+            .map(chassis_preference::load)
+            .unwrap_or_default();
     }
     fn enter_emulator(&mut self, now: Instant) {
         self.device = None;
         self.firmware.resume(now);
+        self.restore_orientation();
         self.next_device_poll = now;
         self.target_open = false;
         self.cancel_gesture();
@@ -610,6 +620,9 @@ impl DesktopInput {
         let event = match key {
             KeyR if down && !repeat && !self.modified => {
                 self.orientation.toggle();
+                if let Some(key) = self.firmware.active_key() {
+                    chassis_preference::save(key, self.orientation);
+                }
                 self.cancel_gesture();
                 response.cursor = Some(self.cursor_icon());
                 response.redraw = true;

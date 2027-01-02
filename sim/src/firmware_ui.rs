@@ -35,6 +35,7 @@ pub type Media = Vec<(String, Vec<u8>)>;
 struct Image {
     name: String,
     bytes: Vec<u8>,
+    key: String,
 }
 
 trait AudioSink {
@@ -485,8 +486,15 @@ pub struct Firmware {
 
 impl Firmware {
     pub fn register(&mut self, name: String, bytes: Vec<u8>) -> usize {
-        self.images.push(Image { name, bytes });
+        use sha2::{Digest, Sha256};
+        let key = format!("{:x}", Sha256::digest(&bytes));
+        self.images.push(Image { name, bytes, key });
         self.images.len() - 1
+    }
+
+    pub fn active_key(&self) -> Option<&str> {
+        self.running.as_ref()?;
+        Some(&self.images[self.selected?].key)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -639,6 +647,22 @@ impl Firmware {
                 .as_ref()
                 .map(|error| format!("Virtual Nano · {error}"))
         }
+    }
+}
+
+#[cfg(test)]
+mod chassis_key_tests {
+    use super::*;
+
+    #[test]
+    fn key_tracks_bytes_independent_of_image_name() {
+        let mut firmware = Firmware::default();
+        let a = firmware.register("one.img".into(), vec![1, 2, 3]);
+        let b = firmware.register("renamed.bin".into(), vec![1, 2, 3]);
+        let c = firmware.register("one.img".into(), vec![1, 2, 4]);
+        assert_eq!(firmware.images[a].key, firmware.images[b].key);
+        assert_ne!(firmware.images[a].key, firmware.images[c].key);
+        assert_eq!(firmware.images[a].key.len(), 64);
     }
 }
 
