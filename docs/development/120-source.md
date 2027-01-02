@@ -52,7 +52,7 @@ consumed by `verify`. All intervals are half-open.
 | 0–0x200 | 0–1 | Full primary header |
 | 0x200–0x400 | 1–2 | Table, both descriptors and unused zeros |
 | 0x400–0x38400 | 2–450 | 224 KiB RX at 0x03050000 including vectors |
-| 0x38400–0x50400 | 450–642 | 56 KiB CAL at 0x03024000 then 40 KiB extension at 0x03032000 |
+| 0x38400–0x50400 | 450–642 | 48 KiB CAL at 0x03024000 then 48 KiB extension at 0x03030000 |
 | 0x50400–0x54000 | 642–672 | 30 zero sectors |
 | 0x54000–0x54200 | 672–673 | Exact expected header again |
 | 0x54200–0xb00000 | 673–22528 | 21855 zero sectors on this format |

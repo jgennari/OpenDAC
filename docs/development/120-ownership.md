@@ -11,7 +11,7 @@ USB space, but its code would disappear before the first generated block.
 
 At `959e7b2` on macOS arm64, Rust 1.96.0, LLVM 22.1.2, standard split
 Thumb player, the offline layout check passed. Player ELF SHA-256 was
-`eb594c609686333021afebeecff25a4c96b22794d87d61f81a323618d78a1dbc`.
+`eb594c609686333021afebeecff25a4c96b22794d87d61f81d323618d78a1dbc`.
 Reproduce from the repository root with the pinned toolchain available.
 
 ```sh
