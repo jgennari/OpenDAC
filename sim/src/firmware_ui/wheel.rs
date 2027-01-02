@@ -148,9 +148,26 @@ mod tests {
             Instant::now(),
             NanoSound::default(),
         );
-        advance(&mut e, 350);
-        assert_ne!(e.nano.frame(), &[0; 512]);
-        e
+        // A nonblank panel can still be halfway through the first OLED
+        // transfer. Wait for all pages and the modeled battery conversion.
+        let mut ui = opendac::ui::Ui::nano();
+        ui.enable_music();
+        ui.enable_usb();
+        ui.set_battery(opendac::battery::Battery {
+            supply: opendac::battery::Supply::Battery,
+            level: Some(3),
+            percent: None,
+            low: false,
+        });
+        let mut home = Framebuffer::default();
+        ui.render(&mut home);
+        for _ in 0..60 {
+            advance(&mut e, 10);
+            if opendac::device_protocol::framebuffer(e.nano.frame()) == home {
+                return e;
+            }
+        }
+        panic!("complete Home frame missing after 600 ms");
     }
 
     fn assert_native_preview(e: &mut Engine<NanoSound>, stage: WheelStage) {
