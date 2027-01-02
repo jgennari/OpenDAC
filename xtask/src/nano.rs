@@ -322,10 +322,7 @@ pub fn elf_rx(raw: &[u8], profile: &str) -> Result<Vec<u8>, String> {
     elf_rx_with_stores(raw, profile).map(|(rx, _)| rx)
 }
 
-fn elf_rx_with_stores<'a>(
-    raw: &'a [u8],
-    profile: &str,
-) -> Result<(Vec<u8>, Stores<'a>), String> {
+fn elf_rx_with_stores<'a>(raw: &'a [u8], profile: &str) -> Result<(Vec<u8>, Stores<'a>), String> {
     let limit = image_limit(profile)?;
     let elf = Elf::parse(raw)?;
     require(
@@ -465,8 +462,7 @@ pub fn verify(slot: &[u8], raw: &[u8], profile: &str) -> Result<Vec<u8>, String>
 
 fn slot_stores<'a>(slot: &'a [u8], rx: &[u8]) -> Result<Stores<'a>, String> {
     let signal = &slot[signal_store::OFFSET..signal_store::OFFSET + signal_store::BYTES];
-    let playback =
-        &slot[playback_store::OFFSET..playback_store::OFFSET + playback_store::BYTES];
+    let playback = &slot[playback_store::OFFSET..playback_store::OFFSET + playback_store::BYTES];
     Ok(Stores {
         signal: signal_store::validate(rx, signal)?.then_some(signal),
         playback: playback_store::validate(rx, playback)?.then_some(playback),
@@ -760,7 +756,7 @@ mod split_slot_tests {
     }
 
     #[test]
-    fn standard_slot_carries_only_the_bound_signal_store() {
+    fn standard_slot_carries_only_bound_stores() {
         let mut rx = resident();
         let companion = vec![0xa5; layout::COMPANION_BYTES as usize];
         let companion_seal = companion.chunks_exact(4).fold(0x811c9dc5u32, |hash, word| {
@@ -845,6 +841,52 @@ mod split_slot_tests {
             assert!(verify_split_slot(&slot, &rx, &companion, stores, PLAYER_PROFILE).is_err());
             slot[offset] ^= 1;
         }
+
+        use playback_store as play;
+        let mut screens = [0; play::BYTES];
+        for screen in play::Screen::ALL {
+            let payload = &mut screens[screen.offset()..][..520];
+            payload[..4].copy_from_slice(b"PLY1");
+            for (i, value) in [
+                1,
+                screen as u32,
+                520,
+                play::ENTRY,
+                (play::OFFSET + screen.offset()) as u32,
+                play::BASE,
+                0,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                put_u32(payload, 4 + i * 4, value);
+            }
+            payload[519] = screen as u8;
+        }
+        let start = MARKER + 24;
+        rx[start..start + play::DIRECTORY].copy_from_slice(&play::directory(&screens).unwrap());
+        let paired = Stores {
+            signal: Some(&store),
+            playback: Some(&screens),
+        };
+        let mut slot = pack_split(&rx, &companion, paired, PLAYER_PROFILE).unwrap();
+        verify_player_slot(&slot).unwrap();
+        verify_split_slot(&slot, &rx, &companion, paired, PLAYER_PROFILE).unwrap();
+        for offset in [
+            CODE + start,
+            CODE + start + 8,
+            play::OFFSET + 519,
+            play::OFFSET + play::EXTENT + 519,
+            play::OFFSET + 520,
+            play::OFFSET + play::BYTES,
+        ] {
+            slot[offset] ^= 1;
+            assert!(
+                verify_player_slot(&slot).is_err(),
+                "accepted mutation at {offset:#x}"
+            );
+            slot[offset] ^= 1;
+        }
     }
 
     #[test]
@@ -855,8 +897,7 @@ mod split_slot_tests {
         for size in [4, 39_380, layout::COMPANION_BYTES as usize] {
             let companion = vec![0xa5; size];
             let unified = pack(&rx, PLAYER_PROFILE).unwrap();
-            let mut slot =
-                pack_split(&rx, &companion, Stores::default(), PLAYER_PROFILE).unwrap();
+            let mut slot = pack_split(&rx, &companion, Stores::default(), PLAYER_PROFILE).unwrap();
             let source = CODE + rx.len();
             let padded = size.next_multiple_of(SECTOR_BYTES);
             let end = source + padded;
@@ -876,8 +917,7 @@ mod split_slot_tests {
                 verify_split_slot(&unified, &rx, &companion, Stores::default(), PLAYER_PROFILE)
                     .is_err()
             );
-            verify_split_slot(&slot, &rx, &companion, Stores::default(), PLAYER_PROFILE)
-                .unwrap();
+            verify_split_slot(&slot, &rx, &companion, Stores::default(), PLAYER_PROFILE).unwrap();
 
             for offset in [
                 0x70,
@@ -902,14 +942,8 @@ mod split_slot_tests {
             ] {
                 slot[offset] ^= 1;
                 assert!(
-                    verify_split_slot(
-                        &slot,
-                        &rx,
-                        &companion,
-                        Stores::default(),
-                        PLAYER_PROFILE
-                    )
-                    .is_err(),
+                    verify_split_slot(&slot, &rx, &companion, Stores::default(), PLAYER_PROFILE)
+                        .is_err(),
                     "accepted mutation at {offset:#x}",
                 );
                 slot[offset] ^= 1;

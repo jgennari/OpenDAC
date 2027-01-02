@@ -2,9 +2,9 @@
 
 use opendac::nano_layout::{
     CAL_RETAINED_BYTES, CAL_RX_BASE, CATALOG_BYTES, CORE_A_EXTENSION_BASE as EXTENSION_BASE,
-    CORE_A_EXTENSION_BYTES, FOREGROUND_BYTES, FOREGROUND_END, FOREGROUND_START,
-    RX_BASE as BASE, RX_BYTES, SLOT_BYTES as SLOT, SLOT_CODE_OFFSET as CODE,
-    SLOT_HEADER_BYTES as HEADER, SLOT_LABEL, STACK_TOP as STACK, VECTORS_BYTES, compatibility,
+    CORE_A_EXTENSION_BYTES, FOREGROUND_BYTES, FOREGROUND_END, FOREGROUND_START, RX_BASE as BASE,
+    RX_BYTES, SLOT_BYTES as SLOT, SLOT_CODE_OFFSET as CODE, SLOT_HEADER_BYTES as HEADER,
+    SLOT_LABEL, STACK_TOP as STACK, VECTORS_BYTES, compatibility,
 };
 use opendac::playback_store::{self, BYTES as PLAYBACK_BYTES, OFFSET as PLAYBACK_OFFSET};
 use opendac::signal_store::{self, BYTES as SIGNAL_BYTES, OFFSET as SIGNAL_OFFSET};
@@ -504,8 +504,7 @@ fn elf_metadata<'a>(
                     };
                     if section.is_some() || word(sh, 4)? != 1 || word(sh, 8)? & 2 != 0 {
                         return Err(
-                            "expected unique nonallocated module store PROGBITS sections"
-                                .into(),
+                            "expected unique nonallocated module store PROGBITS sections".into(),
                         );
                     }
                     let file = word(sh, 16)? as usize;

@@ -121,12 +121,8 @@ pub(crate) struct Stores<'a> {
 pub(crate) fn stores<'a>(elf: &Elf<'a>, rx: &[u8]) -> Result<Stores<'a>, String> {
     let signal =
         bound_store::<{ signal_store::BYTES }>(elf, rx, ".sig_store", signal_store::validate)?;
-    let playback = bound_store::<{ playback_store::BYTES }>(
-        elf,
-        rx,
-        ".play_store",
-        playback_store::validate,
-    )?;
+    let playback =
+        bound_store::<{ playback_store::BYTES }>(elf, rx, ".play_store", playback_store::validate)?;
     if playback.is_some() {
         require(signal.is_some(), "playback store requires SIG1")?;
         let header = store_section(elf, ".sig_header", crate::nano::TABLE)?;
@@ -154,11 +150,7 @@ fn bound_store<'a, const BYTES: usize>(
     Ok(store)
 }
 
-fn store_section<'a>(
-    elf: &Elf<'a>,
-    name: &str,
-    size: usize,
-) -> Result<Option<&'a [u8]>, String> {
+fn store_section<'a>(elf: &Elf<'a>, name: &str, size: usize) -> Result<Option<&'a [u8]>, String> {
     let mut sections = elf.sections.iter().filter(|s| s.name == name);
     let Some(section) = sections.next() else {
         return Ok(None);
