@@ -102,6 +102,22 @@ impl Default for Audio {
 }
 
 impl Audio {
+    pub(super) fn codec_tx(&mut self, bytes: &[u8]) {
+        let was = self.admission_open();
+        self.codec.transaction(
+            bytes,
+            self.elapsed_cycles,
+            self.wire_total,
+            self.host_frames_total,
+        );
+        self.sync_admission(was);
+    }
+    pub(super) fn codec_rx(&mut self) -> u8 {
+        let was = self.admission_open();
+        let byte = self.codec.read_register();
+        self.sync_admission(was);
+        byte
+    }
     pub(super) fn power_hold_output(&self) -> Option<bool> {
         (self.gpio_direction & POWER_HOLD != 0).then_some(self.gpio_data & POWER_HOLD != 0)
     }

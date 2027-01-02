@@ -164,12 +164,9 @@ function configureFirmware(wasm) {
     }, releaseError);
   }
 
-  firmwareImport.addEventListener("click", () => firmwareFiles.click());
-  firmwareFiles.addEventListener("change", () => {
-    const files = Array.from(firmwareFiles.files);
-    firmwareFiles.value = "";
-    if (!files.length) return;
-    runCommand(async () => {
+  function importFirmware(files) {
+    if (!available || !files.length) return;
+    return runCommand(async () => {
       const errors = [];
       let imported = 0;
       let firstValue;
@@ -195,6 +192,24 @@ function configureFirmware(wasm) {
       }
       firmwareError.textContent = errors.join("\n");
     }, firmwareError);
+  }
+
+  firmwareImport.addEventListener("click", () => firmwareFiles.click());
+  firmwareFiles.addEventListener("change", () => {
+    const files = Array.from(firmwareFiles.files);
+    firmwareFiles.value = "";
+    void importFirmware(files);
+  });
+  const firmwareImages = byId("firmware-images");
+  firmwareImages.addEventListener("dragover", (event) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = available && !busy ? "copy" : "none";
+  });
+  firmwareImages.addEventListener("drop", (event) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    void importFirmware(Array.from(event.dataTransfer.files));
   });
 
   version.addEventListener("change", updateControls);

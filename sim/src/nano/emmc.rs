@@ -78,15 +78,39 @@ enum Busy {
 
 /// Host-owned SDMMC1 media. Untouched sectors occupy no storage and read as zero.
 pub struct EmmcImage {
+    retail: bool,
     sectors: BTreeMap<u32, Sector>,
     byte_addressed_sd: bool,
     sd_faults: SdFaults,
 }
 
 impl EmmcImage {
+    /// Build a fresh, disposable physical SD layout. See docs/development/internal-storage.md.
+    /// Loader LBA zero begins 8192 sectors into the device, after the boot metadata.
+    pub(super) fn retail(data: &[u8]) -> Self {
+        const SLOT_START: u32 = 8192;
+        const MBR: u32 = USER_START - 64;
+        let mut media = Self::formatted_internal_sd();
+        media.retail = true;
+        let mut header = [0; SECTOR_BYTES];
+        put32(&mut header, 0, 0xfcdc_8c3b);
+        media.store(64, header);
+        let mut geometry = [0; SECTOR_BYTES];
+        geometry[2..4].copy_from_slice(&(((MBR - SLOT_START) / 2048) as u16).to_le_bytes());
+        geometry[10..14].copy_from_slice(b"NANO");
+        media.store(65, geometry);
+        for (i, chunk) in data.chunks(SECTOR_BYTES).enumerate() {
+            let mut sector = [0; SECTOR_BYTES];
+            sector[..chunk.len()].copy_from_slice(chunk);
+            media.store(SLOT_START + i as u32, sector);
+        }
+        media
+    }
+
     /// Create an empty FAT32 volume with the unshifted Nano eMMC geometry.
     pub fn formatted() -> Self {
         let mut image = Self {
+            retail: false,
             sectors: BTreeMap::new(),
             byte_addressed_sd: false,
             sd_faults: SdFaults::default(),
@@ -304,7 +328,7 @@ impl Controller {
                     BUSY | (words << 17) | if words == 32 { FULL } else { 0 }
                 }
                 Transfer::Write(_) => BUSY | EMPTY,
-                Transfer::None if self.stop_pending => BUSY | EMPTY,
+                Transfer::None if self.stop_pending && !self.image.retail => BUSY | EMPTY,
                 Transfer::None => {
                     if let Busy::Polls(remaining) = self.busy {
                         self.busy = if remaining == 1 {
@@ -413,6 +437,13 @@ impl Controller {
                 self.card = Card::Transfer;
                 self.response = READY_TRAN;
             }
+            (55, 0, Card::Transfer) if sd && self.argument == rca => {
+                self.app_cmd = true;
+                self.response = READY_TRAN | 32;
+            }
+            (6, 0, Card::Transfer) if sd && app_cmd && matches!(self.argument, 0 | 2) => {
+                self.response = READY_TRAN
+            }
             (13, 0, Card::Transfer) if self.argument == rca => self.response = READY_TRAN,
             (16, 0, Card::Transfer) if sd && self.argument == SECTOR_BYTES as u32 => {
                 self.response = READY_TRAN;
@@ -436,11 +467,14 @@ impl Controller {
                 } else {
                     DATA
                 };
+                // Guest overlay loads use larger CMD18 reads below the user partition.
+                let overlay_read = self.image.retail && index == 18;
+                let max_blocks = if overlay_read { 512 } else { 8 };
                 if mode != expected
                     || self.block_size != SECTOR_BYTES as u32
                     || !self.byte_count.is_multiple_of(512)
                     || if multi {
-                        !(2..=8).contains(&count) || lba < USER_START
+                        !(2..=max_blocks).contains(&count) || (lba < USER_START && !overlay_read)
                     } else {
                         count != 1
                     }
@@ -492,7 +526,10 @@ impl Controller {
 
     fn sd_transfer_command(&mut self, value: u32) -> bool {
         let mode = value & STOP_MODE;
-        if self.stop_pending && mode == 12 | STOP && self.argument == 0 {
+        if self.stop_pending
+            && (mode == 12 | STOP || self.image.retail && mode == 12 | STOP | (1 << 13))
+            && (self.argument == 0 || self.image.retail && self.argument == SD_RCA)
+        {
             if std::mem::take(&mut self.sd_faults.stop_timeout) {
                 self.interrupts |= TIMEOUT;
                 return true;

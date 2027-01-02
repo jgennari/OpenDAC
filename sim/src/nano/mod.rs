@@ -9,6 +9,7 @@ mod codec;
 mod dma;
 mod emmc;
 mod image;
+mod retail;
 mod sd;
 mod stack;
 mod usb;
@@ -21,6 +22,9 @@ pub use stack::StackWatermarks;
 
 /// Check a local firmware file before adding it to a version picker.
 pub fn validate(data: &[u8]) -> Result<(), String> {
+    if retail::matches(data) {
+        return retail::decode(data).map(|_| ());
+    }
     image::decode(data).map(|_| ())
 }
 
@@ -77,8 +81,24 @@ pub struct Nano {
 impl Nano {
     /// Boot at the reset vector in the exact loadable segment of the selected image.
     pub fn load(data: &[u8]) -> Result<Self, String> {
-        let image = image::decode(data)?;
+        let retail = retail::matches(data)
+            .then(|| retail::decode(data))
+            .transpose()?;
+        let image = if let Some(info) = &retail {
+            image::Image {
+                rx: info.rx,
+                cal: None,
+                extension: None,
+                foreground_used: None,
+            }
+        } else {
+            image::decode(data)?
+        };
         let mut board = bus::Board::new(image.rx);
+        if let Some(info) = retail {
+            board.load_retail(info.ram)?;
+            board.emmc = Some(Box::new(emmc::Controller::new(EmmcImage::retail(data))));
+        }
         if let Some(extension) = image.extension {
             board.load_extension(extension);
         }
@@ -318,7 +338,7 @@ impl Nano {
         let fault_vector = self.cal_fault_vector;
         self.board.fast_forward_limit = 0;
         while remaining != 0 && self.board.cal_active() {
-            if cal.waiting() || self.board.cal_sleep_active {
+            if (cal.waiting() || self.board.cal_sleep_active) && !self.board.cal_pending() {
                 self.board.step_core_b(remaining);
                 sleeping += remaining;
                 remaining = 0;
@@ -328,6 +348,7 @@ impl Nano {
             // Gate loop fusion on a long enough uninterrupted CAL window.
             // A branch into the guest fault vector must remain observable.
             if !self.board.cal_watch_tracking
+                && !self.board.cal_pending()
                 && remaining >= 7
                 && cal.pc().abs_diff(fault_vector) > 512
             {
@@ -616,4 +637,52 @@ mod tests {
         let mut nano = Nano::load(&firmware(&[0xde00])).unwrap();
         assert!(nano.run(1).unwrap_err().contains("0x03050400"));
     }
+}
+
+/// Optional local acceptance check. No third-party firmware is stored in the repository.
+#[test]
+#[ignore = "set RECHO_IMG to the extracted RECHO 1.0.0 NANOV001.IMG"]
+fn recho_navigation() {
+    let data = std::fs::read(std::env::var_os("RECHO_IMG").unwrap()).unwrap();
+    validate(&data).unwrap();
+    assert!(validate_release_slot(&data).is_err());
+    let mut n = Nano::load(&data).unwrap();
+    let run = |n: &mut Nano| {
+        for _ in 0..350 {
+            n.run(100_003).unwrap();
+        }
+        *n.frame()
+    };
+    // Five seconds of low-level alternating PCM in a stereo 44.1 kHz WAV.
+    let pcm = [0, 2, 0, 2].repeat(50);
+    let negative = [0, 254, 0, 254].repeat(50);
+    let samples = [pcm, negative].concat().repeat(2205);
+    let len = samples.len() as u32;
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + len).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend([1, 0, 2, 0]);
+    wav.extend(44100u32.to_le_bytes());
+    wav.extend(176400u32.to_le_bytes());
+    wav.extend([4, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(len.to_le_bytes());
+    wav.extend(samples);
+    n.mount(vec![("probe.wav".into(), wav)]).unwrap();
+    let home = run(&mut n);
+    assert_ne!(home, [0; 512]);
+    n.input(Event::Rotate(1));
+    let sd = run(&mut n);
+    assert_ne!(home, sd);
+    n.input(Event::Play);
+    let files = run(&mut n);
+    assert_ne!(files, sd);
+    n.input(Event::Play);
+    for _ in 0..3 {
+        run(&mut n);
+    }
+    assert!(n.sd_reads() > 100);
+    assert!(!n.cal_halted);
+    assert!(n.drain_wire().into_iter().filter(|word| *word != 0).count() > 1000);
 }

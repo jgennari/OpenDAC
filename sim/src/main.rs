@@ -326,8 +326,9 @@ impl DesktopInput {
     fn load_firmware_path(&mut self, path: &std::path::Path, now: Instant) {
         if !firmware_ui::local::is_image(path) {
             self.firmware.fail(format!(
-                "{}: expected .elf, .bin, .candidate or player",
-                path.display()
+                "{}: {}",
+                path.display(),
+                firmware_ui::local::IMAGE_TYPES
             ));
             return;
         }

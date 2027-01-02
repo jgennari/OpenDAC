@@ -11,6 +11,7 @@ const RELEASED: u16 = 1023;
 
 #[derive(Default)]
 pub(super) struct Input {
+    pub(super) retail: bool,
     queue: VecDeque<Event>,
     phase: usize,
     turn_edge: bool,
@@ -76,6 +77,9 @@ impl Input {
         let Some(event) = self.queue.front_mut() else {
             return;
         };
+        // Retail guests use a faster SysTick clock than the board's 48 MHz
+        // time base. Stretch synthetic taps across their debounce windows.
+        let tap = if self.retail { 350_000 } else { 25_000 };
         let (pins, adc, hold_us, release_us) = match event {
             Event::WheelPress | Event::WheelRelease => {
                 self.wheel_since_us = (*event == Event::WheelPress).then_some(now_us);
@@ -95,9 +99,9 @@ impl Input {
                 }
                 return;
             }
-            Event::Select => (PLAY | SELECT, RELEASED, 25_000, 25_000),
+            Event::Select => (PLAY | SELECT, RELEASED, tap, 25_000),
             Event::Back => (PLAY | SELECT, RELEASED, 575_000, 25_000),
-            Event::Play => (0, RELEASED, 25_000, 45_000),
+            Event::Play => (0, RELEASED, tap, 45_000),
             Event::Stop => (0, RELEASED, 575_000, 45_000),
             Event::Previous => (PLAY, 125, 45_000, 45_000),
             Event::Next => (PLAY, 35, 45_000, 45_000),

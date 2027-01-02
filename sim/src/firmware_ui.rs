@@ -662,10 +662,12 @@ pub mod local {
         path.extension()?.to_str().map(str::to_ascii_lowercase)
     }
 
+    pub const IMAGE_TYPES: &str = "expected .elf, .bin, .candidate, .img or player";
+
     pub fn is_image(path: &Path) -> bool {
         !path.is_dir()
             && match extension(path).as_deref() {
-                Some("elf" | "bin" | "candidate") => true,
+                Some("elf" | "bin" | "candidate" | "img") => true,
                 None => path.file_name().is_some_and(|name| {
                     name == "player" || name == "menu" // cleanup-guard: allow legacy reader
                 }),
@@ -692,10 +694,7 @@ pub mod local {
             } else if arg != "--firmware" {
                 let path = PathBuf::from(arg);
                 if !is_image(&path) {
-                    return Err(format!(
-                        "{}: expected .elf, .bin, .candidate or player",
-                        path.display()
-                    ));
+                    return Err(format!("{}: {IMAGE_TYPES}", path.display()));
                 }
                 images.push(path);
             }
@@ -709,7 +708,7 @@ pub mod local {
     pub fn pick_image(window: &winit::window::Window) -> Option<PathBuf> {
         rfd::FileDialog::new()
             .set_parent(window)
-            .set_title("Open Nano firmware")
+            .set_title("Open firmware for the Nano emulator")
             .pick_file()
     }
 

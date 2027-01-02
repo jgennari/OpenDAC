@@ -251,6 +251,22 @@ impl Codec {
         }
     }
 
+    pub(super) fn transaction(
+        &mut self,
+        bytes: &[u8],
+        cycles: u64,
+        wire_words: u64,
+        host_frames: u64,
+    ) {
+        self.payload_bytes = 0;
+        self.selector = 0;
+        self.cycles = cycles;
+        self.wire_words = wire_words;
+        self.host_frames = host_frames;
+        for &b in bytes {
+            self.receive_payload(b);
+        }
+    }
     fn receive_payload(&mut self, byte: u8) {
         match self.payload_bytes {
             0..=2 => self.selector = (self.selector << 8) | u32::from(byte),
@@ -311,7 +327,7 @@ impl Codec {
         })
     }
 
-    fn read_register(&mut self) -> u8 {
+    pub(super) fn read_register(&mut self) -> u8 {
         if self.register == IRQ1 {
             let xtal_ready = if self.value(DAC_POWER) & 8 == 0 {
                 0x10

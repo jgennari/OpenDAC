@@ -29,6 +29,8 @@ Open **Keyboard controls** in the bottom toolbar for shortcuts. Focus the
 emulator before using them.
 Press Play to enable emulated audio.
 
+Drop a local RKnanoFW `.IMG` in the Firmware section for [experimental third-party emulation](../../docs/simulator/virtual-nano.md#third-party-nano-images). The installer always uses the verified website release.
+
 Use **Firmware** below the emulator to import an ARM ELF, Nano slot image such
 as `player.bin` or `menu.candidate`, a legacy ODP1 player, or a raw Nano RX
 binary up to 32 MiB. Select an image and

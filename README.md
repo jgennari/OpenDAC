@@ -82,6 +82,8 @@ For faster menu redraws during playback and pause, the firmware now sends short 
 
 ## Try the emulator
 
+**Experimental third-party firmware** is available in source builds. Extract a compatible Nano `.IMG` and drop it into the browser’s Firmware section or the desktop emulator window. See the [RECHO test and compatibility limits](docs/simulator/virtual-nano.md#third-party-nano-images). The hardware installer accepts only the verified OpenDAC website release.
+
 [Open Virtual Nano](https://opendac.io/) and use **Virtual SD card** below the emulator to add music. Open **Player → Files**, scroll over the wheel and click a track.
 
 No music handy? Turn your computer volume down, open **Tools → Sine Tone** and press **Space** to start a 440 Hz tone. Press **Esc** to stop. [Keyboard controls](sim/README.md) · [Supported formats](docs/development/music.md#scanning-and-formats)

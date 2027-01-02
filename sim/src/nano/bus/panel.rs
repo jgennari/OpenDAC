@@ -12,6 +12,8 @@ pub(super) struct Panel {
     ram: [u8; FRAME_LEN * 2],
     start: usize,
     enabled: bool,
+    segment_remap: bool,
+    reverse_scan: bool,
     page: usize,
     column: usize,
     argument: bool,
@@ -31,6 +33,8 @@ impl Default for Panel {
             ram: [0; FRAME_LEN * 2],
             start: 0,
             enabled: false,
+            segment_remap: false,
+            reverse_scan: false,
             page: 0,
             column: 0,
             argument: false,
@@ -133,6 +137,14 @@ impl Panel {
                 self.publish();
             }
             0xb0..=0xb7 => self.page = usize::from(byte & 7),
+            0xa0 | 0xa1 => {
+                self.segment_remap = byte == 0xa1;
+                self.publish();
+            }
+            0xc0 | 0xc8 => {
+                self.reverse_scan = byte == 0xc8;
+                self.publish();
+            }
             0xae => {
                 self.enabled = false;
                 self.frame.fill(0);
@@ -156,13 +168,22 @@ impl Panel {
 
     fn publish(&mut self) {
         if self.enabled {
-            // The firmware rotates the pixels for the physical panel mount.
-            for (dst, src) in self
-                .frame
-                .iter_mut()
-                .zip(self.ram[self.start..self.start + FRAME_LEN].iter().rev())
-            {
-                *dst = src.reverse_bits();
+            // Account for the physical panel mount and the two independent OLED axes.
+            for (i, dst) in self.frame.iter_mut().enumerate() {
+                let page = i / WIDTH;
+                let x = i % WIDTH;
+                let page = if self.reverse_scan {
+                    page
+                } else {
+                    PAGE_COUNT - 1 - page
+                };
+                let x = if self.segment_remap { x } else { WIDTH - 1 - x };
+                let byte = self.ram[self.start + page * WIDTH + x];
+                *dst = if self.reverse_scan {
+                    byte
+                } else {
+                    byte.reverse_bits()
+                };
             }
         }
     }
@@ -171,6 +192,24 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_segment_and_scan_direction() {
+        let mut panel = Panel {
+            enabled: true,
+            ..Panel::default()
+        };
+        panel.ram[0] = 1;
+        for (cmd, index, value) in [
+            (0xa1, 384, 128),
+            (0xc8, 0, 1),
+            (0xa0, 127, 1),
+            (0xc0, 511, 128),
+        ] {
+            panel.command(cmd);
+            assert_eq!(panel.frame[index], value);
+        }
+    }
 
     #[test]
     fn list_changes_publish_only_on_start_line_switch() {

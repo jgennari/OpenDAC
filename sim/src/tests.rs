@@ -53,6 +53,16 @@ fn route(input: &mut DesktopInput, now: Instant, event: WindowEvent) -> WindowRe
 }
 
 #[test]
+fn firmware_image_filter_accepts_img_case_insensitively() {
+    use std::path::Path;
+
+    for name in ["firmware.img", "firmware.IMG", "firmware.ImG"] {
+        assert!(firmware_ui::local::is_image(Path::new(name)));
+    }
+    assert!(!firmware_ui::local::is_image(Path::new("firmware.img.zip")));
+}
+
+#[test]
 fn cli_firmware_paths_boot_and_cycle_with_device_available() {
     let folder = std::env::temp_dir().join(format!("opendac-nano-ui-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();

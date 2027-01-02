@@ -262,11 +262,20 @@ impl Panel {
         let prompt = if cfg!(target_arch = "wasm32") {
             "Import a binary under Firmware below the emulator, then choose Run."
         } else {
-            "Open or drop a Nano firmware binary to start the emulator."
+            "Open or drop Nano firmware, including .IMG files, to start the emulator."
         };
         c.centered_label(&self.1, prompt, 263., 16., 0x535e69);
         if let Some(error) = error {
             c.centered_label(&self.1, error, 299., 14., 0x9b3c3c);
+        }
+        if !cfg!(target_arch = "wasm32") {
+            c.centered_label(
+                &self.1,
+                "Third-party RKnanoFW support is experimental and emulator-only.",
+                327.,
+                14.,
+                0x535e69,
+            );
         }
         c.image
     }

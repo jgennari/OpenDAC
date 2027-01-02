@@ -15,6 +15,7 @@ pub(super) const DMAC1_IRQ: u32 = 6;
 
 pub(super) struct Nvic {
     enabled: u32,
+    pub(super) systick: bool,
     pending: u32,
     active: u32,
     priority: [u8; PRIORITIES],
@@ -25,6 +26,7 @@ impl Default for Nvic {
     fn default() -> Self {
         Self {
             enabled: 0,
+            systick: false,
             pending: 0,
             active: 0,
             priority: [0; PRIORITIES],
@@ -157,6 +159,9 @@ impl Nvic {
     }
 
     pub(super) fn best_pending(&self) -> Option<(u32, u8)> {
+        if self.systick && self.active_exception != 15 {
+            return Some((15, 0));
+        }
         let available = self.pending & self.enabled & !self.active;
         if available == 0 {
             return None;
@@ -176,6 +181,9 @@ impl Nvic {
 
     pub(super) fn enter(&mut self, exception: u32) {
         self.active_exception = exception;
+        if exception == 15 {
+            self.systick = false;
+        }
         if exception >= 16 {
             let mask = 1 << (exception - 16);
             self.pending &= !mask;

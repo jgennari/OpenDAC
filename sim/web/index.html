@@ -69,11 +69,11 @@
       <output id="firmware-release-error" class="firmware-status firmware-error" role="alert"></output>
       <output id="nano-status" class="firmware-status firmware-error" aria-live="polite"></output>
       <div id="firmware-panel" class="firmware-panel">
-        <div class="firmware-section">
+        <div id="firmware-images" class="firmware-section">
           <h2>Firmware</h2>
           <div class="firmware-controls">
             <input id="firmware-files" type="file" multiple hidden>
-            <button id="firmware-import" type="button" title="Choose an ELF, BIN or candidate image" disabled>Import…</button>
+            <button id="firmware-import" type="button" aria-describedby="firmware-import-help" disabled>Import…</button>
             <div class="firmware-version">
               <select id="firmware-version" aria-label="Firmware version" disabled>
                 <option disabled value="">No firmware imported</option>
@@ -82,6 +82,7 @@
             <button id="firmware-run" type="button" disabled>Run</button>
             <button id="firmware-restart" type="button" disabled>Restart</button>
           </div>
+          <p id="firmware-import-help">Choose or drop a local firmware file here, including .IMG files. Third-party RKnanoFW support is experimental and emulator-only.</p>
           <p id="installer-help">Installation needs a verified website release and WebUSB in desktop Chrome. Your OS may require a compatible USB driver or USB permissions.</p>
           <output id="firmware-import-status" class="firmware-status" aria-live="polite"></output>
           <output id="firmware-error" class="firmware-status firmware-error" role="alert"></output>

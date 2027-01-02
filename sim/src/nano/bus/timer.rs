@@ -21,20 +21,22 @@ impl Timer {
         self.enabled().then_some((self.current, self.reload))
     }
 
-    pub(super) fn tick(&mut self, cycles: u64) {
+    pub(super) fn tick(&mut self, cycles: u64) -> bool {
         if !self.enabled() || cycles == 0 {
-            return;
+            return false;
         }
         let period = u64::from(self.reload) + 1;
         let current = u64::from(self.current);
+        let wrapped = current != 0 && cycles >= current
+            || current == 0 && self.reload != 0 && cycles >= period;
         if cycles <= current {
-            self.countflag |= cycles == current;
             self.current -= cycles as u32;
         } else {
             let from_zero = cycles - current;
-            self.countflag |= current != 0 || (self.reload != 0 && from_zero >= period);
             self.current = ((period - from_zero % period) % period) as u32;
         }
+        self.countflag |= wrapped;
+        wrapped && self.control & 2 != 0
     }
 
     pub(super) fn read(&mut self, address: u32) -> u32 {
@@ -59,4 +61,17 @@ impl Timer {
             _ => {}
         }
     }
+}
+
+#[test]
+fn interrupt_on_reload_period_only_when_requested() {
+    let mut timer = Timer::default();
+    timer.write(0xe000_e014, 9);
+    timer.write(0xe000_e010, 1);
+    assert!(!timer.tick(10));
+    assert_ne!(timer.read(0xe000_e010) & COUNTFLAG, 0);
+    timer.write(0xe000_e010, 3);
+    assert!(!timer.tick(9));
+    assert!(timer.tick(1));
+    assert!(timer.tick(25));
 }

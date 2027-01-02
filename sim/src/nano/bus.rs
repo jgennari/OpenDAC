@@ -13,6 +13,7 @@ use super::image::{
 };
 use super::{Bus, audio::Audio, dma::Dmac, emmc, sd::Sd, usb::Controller as UsbController};
 
+mod i2c;
 mod input;
 mod nvic;
 mod panel;
@@ -25,6 +26,8 @@ use panel::{LINES, Panel};
 use timer::Timer;
 
 pub(super) const RAM_BASE: u32 = SYSRAM0_START;
+// The retail application uses the upper 64 KiB for startup state.
+const RETAIL_END: u32 = 0x030a_0000;
 const RAM_BYTES: usize = (IMAGE_BASE - RAM_BASE) as usize;
 const HIGH_BYTES: usize = (HIGHRAM1_END - HIGH_BASE) as usize;
 const HIGH_ALIAS_BYTES: u32 = HIGHRAM0_END - HIGH_BASE;
@@ -160,6 +163,9 @@ impl WatchSet {
 }
 
 pub struct Board {
+    retail: bool,
+    cal_nvic: Nvic,
+    cal_vtor: u32,
     rx: Vec<u8>,
     high: Vec<u8>,
     core: Core,
@@ -210,8 +216,27 @@ pub struct Board {
 }
 
 impl Board {
+    // Keep SYSRAM contiguous so that DMA sees the same upper buffers as the CPUs.
+    pub(super) fn load_retail(&mut self, ram: Option<(u32, &[u8])>) -> Result<(), String> {
+        self.retail = true;
+        self.input.retail = true;
+        self.ram.append(&mut self.rx);
+        self.ram.resize((RETAIL_END - RAM_BASE) as usize, 0);
+        if let Some((addr, bytes)) = ram {
+            let i = addr.checked_sub(RAM_BASE).ok_or("bad address")? as usize;
+            self.ram
+                .get_mut(i..i + bytes.len())
+                .ok_or("bad data")?
+                .copy_from_slice(bytes);
+        }
+        Ok(())
+    }
+
     pub fn new(rx: &[u8]) -> Self {
         let mut board = Self {
+            retail: false,
+            cal_nvic: Nvic::default(),
+            cal_vtor: 0,
             rx: rx.to_vec(),
             high: vec![0; HIGH_BYTES],
             core: Core::A,
@@ -348,7 +373,9 @@ impl Board {
 
     fn advance_cycles(&mut self, cycles: u64) {
         self.cycles += cycles;
-        self.timer.tick(cycles);
+        if self.timer.tick(cycles) && self.retail {
+            self.nvic.systick = true;
+        }
         self.audio.advance(cycles);
         let fifo = self.audio.queue_level();
         let watermark = (self.audio.dma_control() & 31) as usize;
@@ -535,6 +562,9 @@ impl Board {
         }
     }
 
+    pub(super) fn cal_pending(&self) -> bool {
+        self.retail && self.cal_nvic.best_pending().is_some()
+    }
     fn latch_irq(&mut self) {
         let asserted = self.dmac.level();
         self.nvic.latch_line(nvic::DMAC1_IRQ, asserted);
@@ -741,7 +771,18 @@ impl Board {
         !drive_low & LINES
     }
 
+    fn local_nvic(&mut self) -> &mut Nvic {
+        if self.core == Core::B && self.retail {
+            &mut self.cal_nvic
+        } else {
+            &mut self.nvic
+        }
+    }
+
     fn mmio_read(&mut self, address: u32) -> Result<u32, String> {
+        if self.retail && self.core == Core::B && address == 0xe000_ed08 {
+            return Ok(self.cal_vtor);
+        }
         if self.core == Core::A && self.pending_cycles != 0 {
             self.flush_cycles();
         }
@@ -785,7 +826,7 @@ impl Board {
         }
         if (0xe000_e000..=0xe000_efff).contains(&address) {
             self.latch_irq();
-            if let Some(value) = self.nvic.read(address) {
+            if let Some(value) = self.local_nvic().read(address) {
                 return Ok(value);
             }
         }
@@ -833,13 +874,23 @@ impl Board {
                 }
                 self.sd.read_at(address, self.cycles)
             }
-            _ if register_block(address) => self.register(address),
+            i2c::BASE..=i2c::END if self.retail => self.register(address),
+            0x4011_0000..=0x4011_004c if self.retail => self.register(address),
+            _ if register_block(address)
+                || self.retail && (0x4009_0200..=0x4009_021c).contains(&address) =>
+            {
+                self.register(address)
+            }
             _ => return Err(format!("unmapped Nano read at {address:#010x}")),
         };
         Ok(value)
     }
 
     fn mmio_write(&mut self, address: u32, value: u32) -> Result<(), String> {
+        if self.retail && self.core == Core::B && address == 0xe000_ed08 {
+            self.cal_vtor = value;
+            return Ok(());
+        }
         if self.core == Core::A {
             self.core_a_side_effect = true;
             if self.pending_cycles != 0 {
@@ -872,7 +923,7 @@ impl Board {
             self.latch_irq();
             return Ok(());
         }
-        if self.nvic.write(address, value) {
+        if self.local_nvic().write(address, value) {
             self.latch_irq();
             return Ok(());
         }
@@ -934,6 +985,8 @@ impl Board {
                 }
                 if address == CRU_RESET3 && new & CAL != 0 {
                     self.cal_reset_pending = true;
+                    self.cal_nvic = Nvic::default();
+                    self.cal_vtor = 0;
                     self.cal_watch_tracking = false;
                     self.cal_sleep_active = false;
                     self.cal_timer = Timer::default();
@@ -945,8 +998,37 @@ impl Board {
                     self.refresh_audio_clock();
                 }
             }
-            _ if register_block(address) => {
+            _ if register_block(address)
+                || self.retail && (0x4009_0200..=0x4009_021c).contains(&address) =>
+            {
                 self.registers.insert(address, value);
+            }
+            i2c::BASE..=i2c::END if self.retail => self.i2c_write(address, value),
+            0x4011_0000..=0x4011_004c if self.retail => {
+                // Each direction has four command/data pairs. Writing data signals
+                // the peer, which clears status by writing a one to its channel.
+                let bank = if address < 0x4011_0028 {
+                    0x4011_0000
+                } else {
+                    0x4011_0028
+                };
+                let offset = address - bank;
+                let status = bank + 4;
+                if offset == 4 {
+                    self.registers
+                        .insert(status, self.register(status) & !value);
+                } else {
+                    self.registers.insert(address, value);
+                    if offset >= 12 && offset % 8 == 4 {
+                        let channel = (offset - 12) / 8;
+                        self.registers
+                            .insert(status, self.register(status) | (1 << channel));
+                        if bank == 0x4011_0000 && self.register(bank) & (1 << channel) != 0 {
+                            self.cal_nvic.latch_line(9 + channel, true);
+                            self.cal_sleep_active = false;
+                        }
+                    }
+                }
             }
             _ => return Err(format!("unmapped Nano write at {address:#010x}")),
         }
@@ -1022,7 +1104,9 @@ impl Bus for Board {
 
     #[inline]
     fn fetch16(&mut self, address: u32) -> Result<u16, String> {
-        let bytes = if (IMAGE_BASE..IMAGE_END).contains(&address) {
+        let bytes = if self.retail && (IMAGE_BASE..RETAIL_END).contains(&address) {
+            self.ram.get((address - RAM_BASE) as usize..)
+        } else if (IMAGE_BASE..IMAGE_END).contains(&address) {
             self.rx.get((address - IMAGE_BASE) as usize..)
         } else if (HIGH_BASE..HIGH_BASE + HIGH_BYTES as u32).contains(&address) {
             if self.core == Core::B && self.cal_watch_tracking {
@@ -1048,7 +1132,9 @@ impl Bus for Board {
             return memory_read(&self.high, offset, bytes)
                 .ok_or_else(|| format!("access across HIGHRAM at {address:#010x}"));
         }
-        if (RAM_BASE..IMAGE_BASE).contains(&address) {
+        if (RAM_BASE..IMAGE_BASE).contains(&address)
+            || self.retail && (IMAGE_BASE..RETAIL_END).contains(&address)
+        {
             if self.core == Core::B && self.cal_watch_tracking {
                 self.cal_track_watch.record(address, size);
             }
@@ -1084,7 +1170,9 @@ impl Bus for Board {
             memory_write(dest, value);
             return Ok(());
         }
-        if (RAM_BASE..IMAGE_BASE).contains(&address) {
+        if (RAM_BASE..IMAGE_BASE).contains(&address)
+            || self.retail && (IMAGE_BASE..RETAIL_END).contains(&address)
+        {
             let offset = (address - RAM_BASE) as usize;
             let dest = self
                 .ram
@@ -1127,16 +1215,22 @@ impl Bus for Board {
 
     fn pending_exception(&mut self) -> Option<(u32, u8)> {
         if self.core != Core::A {
-            return None;
+            return self.cal_nvic.best_pending();
         }
         self.nvic.best_pending()
     }
 
     fn exception_priority(&self, exception: u32) -> u8 {
+        if self.core == Core::B {
+            return self.cal_nvic.priority(exception);
+        }
         self.nvic.priority(exception)
     }
 
     fn exception_enter(&mut self, exception: u32) {
+        if self.core == Core::B {
+            self.cal_nvic.enter(exception);
+        }
         if self.core == Core::A {
             self.flush_cycles();
             self.nvic.enter(exception);
@@ -1150,6 +1244,9 @@ impl Bus for Board {
     }
 
     fn exception_return(&mut self, previous: u32, next: u32) {
+        if self.core == Core::B {
+            self.cal_nvic.exit(previous, next);
+        }
         if self.core == Core::A {
             self.flush_cycles();
             self.nvic.exit(previous, next);
@@ -1279,4 +1376,37 @@ mod tests {
         assert_eq!(board.read(ADC_CTRL, 4).unwrap(), 0x69);
         assert_eq!(board.read(ADC_DATA, 4).unwrap(), 1023);
     }
+}
+
+#[test]
+fn retail_mailbox_and_codec_are_local_to_the_guest() {
+    let mut board = Board::new(&[]);
+    assert!(board.write(0x4011_0014, 4, 42).is_err());
+    board.load_retail(None).unwrap();
+    board.set_core(Core::B);
+    board.write(0xe000_e100, 4, 1 << 10).unwrap();
+    board.write(0x4011_0000, 4, 2).unwrap();
+    board.set_core(Core::A);
+    board.write(0x4011_0014, 4, 42).unwrap();
+    assert_eq!(board.pending_exception(), None);
+    board.set_core(Core::B);
+    assert_eq!(board.pending_exception(), Some((26, 0)));
+    assert_eq!(board.read(0x4011_0004, 4).unwrap(), 2);
+    board.write(0x4011_0004, 4, 2).unwrap();
+    assert_eq!(board.read(0x4011_0004, 4).unwrap(), 0);
+    board.set_core(Core::A);
+    // Send the CS43131 ID selector, then read one byte.
+    for (offset, value) in [
+        (0x100, 0x166),
+        (0x104, 1),
+        (0x10, 5),
+        (8, 0x0100_0067),
+        (0x14, 1),
+    ] {
+        board.write(i2c::BASE + offset, 4, value).unwrap();
+    }
+    assert_eq!(board.read(i2c::BASE + 0x200, 4).unwrap(), 0x43);
+    assert_eq!(board.read(i2c::BASE + 0x1c, 4).unwrap(), 12);
+    board.write(i2c::BASE + 0x1c, 4, 12).unwrap();
+    assert_eq!(board.read(i2c::BASE + 0x1c, 4).unwrap(), 0);
 }

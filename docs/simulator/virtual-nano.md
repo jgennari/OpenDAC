@@ -28,6 +28,23 @@ The [browser emulator](../../sim/web/README.md) boots the release after checking
 
 Mounting a virtual SD card restarts the guest. The emulator builds a read-only FAT32 volume from the selected WAV, FLAC and MP3 files. The firmware reads sectors and decodes the audio. Press Play to enable host output. The host plays the guest’s stereo I²S samples through the modeled codec attenuation/mute state (a guest restart resets volume to 15%) and mutes on focus loss. No physical DAC or SD card is needed.
 
+## Third-party Nano images
+
+Build the desktop emulator with `cargo build --release -p opendac-sim` or follow the [browser build instructions](../../sim/README.md#browser). Use a trusted local file. Extract `NANOV001.IMG` from the [RECHO Echo Nano download](https://recho.atzkey.workers.dev/echo-nano). Drop the extracted image onto the desktop emulator or choose **Firmware → Import** in the browser, select the image and click **Run**. Local files never become hardware installer inputs.
+
+RECHO 1.0.0 reached its main menu on a fresh virtual device. Mounting a WAV on the virtual SD card restarts the guest. Use the arrow keys to highlight **SD card** and Space (Play) to open it, then Space again to open a track. Enter clicks the wheel, which RECHO uses for Now Playing. Firmware settings and guest writes to virtual internal storage are discarded on restart.
+
+The [IMG reader](../../sim/src/nano/retail.rs) checks a specific RKnanoFW descriptor layout in images smaller than the 11 MiB OpenDAC slot. It bounds every segment, loads the initial program and data into RAM, and leaves overlays on the disposable [internal SD model](../development/internal-storage.md). The guest reads those bytes as needed. Virtual Nano models the guest's OLED orientation, SysTick and calculation-core mailbox interrupts, and polled DAC transactions. Unsupported controller modes, boot ROM behavior and other firmware layouts may fail. Structural checks do not authenticate a file.
+
+Run the synthetic tests without external firmware. The optional second command uses the original RECHO 1.0.0 image (SHA-256 `e25b80963c7a0654f5804021a5ff9ffb904810595731001e164e3cbec392ecfd`).
+
+```sh
+cargo test -p opendac-sim --lib retail
+RECHO_IMG=/absolute/path/NANOV001.IMG cargo test --release -p opendac-sim --lib recho_navigation -- --ignored
+```
+
+The second test checks menu changes, SD reads and nonzero simulated I²S words from a generated 44.1 kHz stereo WAV. Host output stayed silent during this test. Audible playback, timing and other firmware versions remain [open verification work](https://github.com/jgennari/OpenDAC/issues/13). No third-party image is bundled.
+
 ## What runs
 
 The [loader](../../sim/src/nano/image.rs) extracts the RX payload mapped at `0x03050000`. The first two words give the initial stack pointer and Thumb reset address. The [CPU](../../thumb/src/cpu.rs) fetches instructions from the guest address space. The [board](../../sim/src/nano/bus.rs) handles memory accesses, including the timer, wheel, buttons, display, paced SD controller and audio registers. A second Thumb CPU context (`CAL`/Core B) runs on the same timeline with shared SYSRAM/HIGHRAM and the staged RX mirror, per-core SysTick, CRU reset/gating and cross-core exclusive-monitor invalidation. The model includes DMAC1 channel 5 direct and linked I²S1 transfers, native-rate I²S cadence, Core A NVIC IRQ 6 and Cortex-M exception entry/return, an in-process DWC2 EP0 USB Control host, CS43131 codec lifecycle/NTC1 modes and host audio admission/resampling. See [Virtual Nano dual-core](virtual-nano-dual-core.md). The host panel displays the resulting 512 OLED bytes. Firmware input goes through virtual pins, so the selected build controls debouncing, labels and navigation. The host plays guest stereo audio admitted by the modeled CS43131 attenuation and mute state, resampled once from the source rate to 48 kHz, and mutes on focus loss.

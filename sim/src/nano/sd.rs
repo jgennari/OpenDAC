@@ -281,6 +281,12 @@ impl Sd {
     }
 
     fn command(&mut self, word: u32, now: u64) {
+        // CMD12 can additionally set WAIT_PRVDATA_COMPLETE.
+        let word = if word == 0xa000_614c {
+            0xa000_414c
+        } else {
+            word
+        };
         self.response = [0; 4];
         let was_app = std::mem::take(&mut self.app_command);
         let Some(volume) = &self.volume else {
