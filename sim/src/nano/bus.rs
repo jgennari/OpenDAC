@@ -27,7 +27,7 @@ use timer::Timer;
 
 pub(super) const RAM_BASE: u32 = SYSRAM0_START;
 // The retail application uses the upper 64 KiB for startup state.
-const RETAIL_END: u32 = 0x030a_0000;
+pub(super) const RETAIL_END: u32 = 0x030a_0000;
 const RAM_BYTES: usize = (IMAGE_BASE - RAM_BASE) as usize;
 const HIGH_BYTES: usize = (HIGHRAM1_END - HIGH_BASE) as usize;
 const HIGH_ALIAS_BYTES: u32 = HIGHRAM0_END - HIGH_BASE;
@@ -217,13 +217,16 @@ pub struct Board {
 
 impl Board {
     // Keep SYSRAM contiguous so that DMA sees the same upper buffers as the CPUs.
-    pub(super) fn load_retail(&mut self, ram: Option<(u32, &[u8])>) -> Result<(), String> {
+    pub(super) fn load_retail<'a>(
+        &mut self,
+        ram: impl IntoIterator<Item = (u32, &'a [u8])>,
+    ) -> Result<(), String> {
         self.retail = true;
         self.input.retail = true;
         self.panel.guest_orientation = true;
         self.ram.append(&mut self.rx);
         self.ram.resize((RETAIL_END - RAM_BASE) as usize, 0);
-        if let Some((addr, bytes)) = ram {
+        for (addr, bytes) in ram {
             let i = addr.checked_sub(RAM_BASE).ok_or("bad address")? as usize;
             self.ram
                 .get_mut(i..i + bytes.len())
@@ -374,6 +377,13 @@ impl Board {
 
     fn advance_cycles(&mut self, cycles: u64) {
         self.cycles += cycles;
+        // Timer 0 samples the wheel at 24 MHz on the 48 MHz virtual time base.
+        if self.retail && self.register(0x400e0010) & 5 == 5 {
+            let period = u64::from(self.register(0x400e0000)).max(1) * 2;
+            if self.cycles % period < cycles {
+                self.nvic.latch_line(19, true);
+            }
+        }
         if self.timer.tick(cycles) && self.retail {
             self.nvic.systick = true;
         }
@@ -460,6 +470,11 @@ impl Board {
         if self.audio.tx_running() && self.dmac.needs_service() {
             return budget.min(1);
         }
+        let budget = if self.retail {
+            budget.min(48_000)
+        } else {
+            budget
+        };
         budget.min(self.audio.until_slot())
     }
 
@@ -878,9 +893,10 @@ impl Board {
             }
             i2c::BASE..=i2c::END if self.retail => self.register(address),
             0x4011_0000..=0x4011_004c if self.retail => self.register(address),
-            _ if register_block(address)
-                || self.retail && (0x4009_0200..=0x4009_021c).contains(&address) =>
-            {
+            0 if self.retail => 0, // Empty boot ROM word read during SD initialization.
+            0x400c_007c if self.retail => 6,
+            0x400c_0014 if self.retail => 0x60,
+            _ if register_block(address) || self.retail && retail_register(address) => {
                 self.register(address)
             }
             _ => return Err(format!("unmapped Nano read at {address:#010x}")),
@@ -961,6 +977,9 @@ impl Board {
                     .as_mut()
                     .unwrap()
                     .write(address - emmc::BASE, value);
+                if self.emmc.as_ref().unwrap().irq() {
+                    self.nvic.latch_line(3, true);
+                }
             }
             0x4018_0054 => {
                 self.registers.insert(address, value);
@@ -1000,9 +1019,7 @@ impl Board {
                     self.refresh_audio_clock();
                 }
             }
-            _ if register_block(address)
-                || self.retail && (0x4009_0200..=0x4009_021c).contains(&address) =>
-            {
+            _ if register_block(address) || self.retail && retail_register(address) => {
                 self.registers.insert(address, value);
             }
             i2c::BASE..=i2c::END if self.retail => self.i2c_write(address, value),
@@ -1036,6 +1053,13 @@ impl Board {
         }
         Ok(())
     }
+}
+
+// Configuration registers accessed by the V3 startup overlay. The debug UART
+// drains immediately and has no connection to host serial ports.
+fn retail_register(address: u32) -> bool {
+    matches!(address,0x4009_0200..=0x4009_021c | 0x6007_0000..=0x6007_0030 |
+        0x400c_0000..=0x400c_00a8 | 0x400e_0000..=0x400e_0018)
 }
 
 fn register_block(address: u32) -> bool {
@@ -1253,6 +1277,9 @@ impl Bus for Board {
         if self.core == Core::A {
             self.flush_cycles();
             self.nvic.exit(previous, next);
+            if previous == 19 && self.emmc.as_ref().is_some_and(|e| e.irq()) {
+                self.nvic.latch_line(3, true);
+            }
             self.latch_irq();
         }
     }

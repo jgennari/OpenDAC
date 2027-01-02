@@ -89,7 +89,7 @@ impl Input {
             }
             Event::Rotate(detents) => {
                 self.phase = (self.phase + if *detents > 0 { 1 } else { 3 }) % 4;
-                self.ready_at = now_us + 1_000;
+                self.ready_at = now_us + if self.retail { 15_000 } else { 1_000 };
                 self.turn_edge = !self.turn_edge;
                 if !self.turn_edge {
                     *detents -= detents.signum();

@@ -16,13 +16,14 @@ const HIGHRAM: Range<u32> = HIGHRAM0_START..HIGHRAM1_END;
 
 #[derive(Debug)]
 pub(super) struct Retail<'a> {
+    pub startup: Vec<(u32, &'a [u8])>,
     pub rx: &'a [u8],
     pub ram: Option<(u32, &'a [u8])>,
 }
 
 pub(super) fn matches(data: &[u8]) -> bool {
-    data.len() < SLOT_BYTES
-        && data.starts_with(&MAGIC)
+    (data.len() < SLOT_BYTES || data.len() == SLOT_BYTES + 4)
+        && (data.starts_with(&MAGIC) || data.get(12..24) == Some(b"\x10\x32\x54\x76Rockchip"))
         && data.get(0x1f8..SLOT_HEADER_BYTES) == Some(b"RKnanoFW")
 }
 
@@ -61,18 +62,23 @@ pub(super) fn decode(data: &[u8]) -> Result<Retail<'_>, String> {
         .map_err(|err| format!("retail Nano IMG main BSS: {err}"))?;
 
     // Overlay slots can be empty and reuse destinations. Only the main
-    // descriptor contributes boot-time bytes.
-    let windows = [SYSRAM0, SYSRAM1, HIGHRAM];
+    // descriptor and V3 startup overlay contribute boot-time bytes.
+    let windows = [SYSRAM0, RX_BASE..super::bus::RETAIL_END, HIGHRAM];
+    let mut startup = Vec::new();
     for (index, descriptor) in descriptors.enumerate() {
         let slot = index + 1;
-        load(data, table_end, descriptor, &windows)
+        let code = load(data, table_end, descriptor, &windows)
             .map_err(|err| format!("retail Nano IMG descriptor {slot} RX: {err}"))?;
-        load(data, table_end, &descriptor[12..], &windows)
+        let init = load(data, table_end, &descriptor[12..], &windows)
             .map_err(|err| format!("retail Nano IMG descriptor {slot} data: {err}"))?;
+        if slot == 1 && data.len() == SLOT_BYTES + 4 && data.get(16..24) == Some(b"Rockchip") {
+            startup.extend(code);
+            startup.extend(init);
+        }
         validate_destination(word(descriptor, 24), word(descriptor, 28), &windows)
             .map_err(|err| format!("retail Nano IMG descriptor {slot} BSS: {err}"))?;
     }
-    Ok(Retail { rx, ram })
+    Ok(Retail { rx, ram, startup })
 }
 
 fn load<'a>(
@@ -245,6 +251,19 @@ mod tests {
             reboot.take_emmc().unwrap().read_sector(8192).unwrap(),
             data[..512]
         );
+    }
+
+    #[test]
+    fn full_update_with_crc_is_distinct_from_an_opendac_slot() {
+        let mut data = image();
+        data[12..24].copy_from_slice(b"\x10\x32\x54\x76Rockchip");
+        data.resize(SLOT_BYTES, 0);
+        assert!(!matches(&data));
+        data.extend_from_slice(&[0; 4]);
+        assert!(decode(&data).is_ok());
+        assert!(crate::nano::validate_release_slot(&data).is_err());
+        data.push(0);
+        assert!(!matches(&data));
     }
 
     #[test]

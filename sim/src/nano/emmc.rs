@@ -260,6 +260,9 @@ pub(super) struct Controller {
     argument: u32,
     command: u32,
     response: u32,
+    irq_control: u32,
+    irq_mask: u32,
+    prefill: Vec<u32>,
     interrupts: u32,
     transfer: Transfer,
     offset: usize,
@@ -288,6 +291,9 @@ impl Controller {
             argument: 0,
             command: 0,
             response: 0,
+            irq_control: 0,
+            irq_mask: 0,
+            prefill: Vec::new(),
             interrupts: 0,
             transfer: Transfer::None,
             offset: 0,
@@ -307,18 +313,39 @@ impl Controller {
         self.stop_pending = false;
         self.command = 0;
         self.response = 0;
+        self.irq_control = 0;
+        self.irq_mask = 0;
+        self.prefill.clear();
         self.interrupts = 0;
         self.transfer = Transfer::None;
     }
 
+    // The guest IRQ handler services the FIFO in bursts until transfer complete.
+    fn raw_irq(&self) -> u32 {
+        self.interrupts
+            | if self.irq_control & 16 != 0 {
+                match self.transfer {
+                    Transfer::Read => 32,
+                    Transfer::Write(_) => 16,
+                    _ => 0,
+                }
+            } else {
+                0
+            }
+    }
+    pub(super) fn irq(&self) -> bool {
+        self.image.retail && self.irq_control & 16 != 0 && self.raw_irq() & self.irq_mask != 0
+    }
     pub(super) fn read(&mut self, offset: u32) -> u32 {
         match offset {
-            CTRL => 0, // Reset completes synchronously.
+            CTRL => self.irq_control,
+            0x24 => self.irq_mask,
+            0x40 => self.raw_irq() & self.irq_mask,
             8 => self.divider,
             CMD => self.command,
             RESP0 => self.response,
             0x34 | 0x38 | 0x3c if self.long_csd => SD_CSD[((offset - RESP0) / 4) as usize],
-            RINTSTS => self.interrupts,
+            RINTSTS => self.raw_irq(),
             STATUS => match self.transfer {
                 Transfer::Read => {
                     let mut words = ((SECTOR_BYTES - self.offset) / 4).min(32) as u32;
@@ -352,6 +379,8 @@ impl Controller {
     pub(super) fn write(&mut self, offset: u32, value: u32) {
         match offset {
             CTRL if value & 7 != 0 => self.reset(),
+            CTRL if self.image.retail => self.irq_control = value,
+            0x24 if self.image.retail => self.irq_mask = value,
             PWREN => {
                 self.power = value & 1 != 0;
                 if !self.power {
@@ -386,7 +415,7 @@ impl Controller {
             return;
         }
         if !self.power || !self.clock {
-            self.interrupts |= TIMEOUT;
+            self.interrupts |= TIMEOUT | if self.irq_control & 16 != 0 { DONE } else { 0 };
             return;
         }
         let mode = value & (DATA | WRITE);
@@ -441,6 +470,16 @@ impl Controller {
                 self.app_cmd = true;
                 self.response = READY_TRAN | 32;
             }
+            // ACMD51 returns the eight-byte SD configuration register.
+            (51, DATA, Card::Transfer) if self.image.retail && app_cmd && self.byte_count == 8 => {
+                self.sector.fill(0);
+                self.offset = 504;
+                self.sector[504..506].copy_from_slice(&[2, 5]);
+                self.remaining = 1;
+                self.transfer = Transfer::Read;
+                self.response = READY_TRAN;
+            }
+            (42, 0, Card::Transfer) if self.image.retail && app_cmd => self.response = READY_TRAN,
             (6, 0, Card::Transfer) if sd && app_cmd && matches!(self.argument, 0 | 2) => {
                 self.response = READY_TRAN
             }
@@ -468,13 +507,13 @@ impl Controller {
                     DATA
                 };
                 // Guest overlay loads use larger CMD18 reads below the user partition.
-                let overlay_read = self.image.retail && index == 18;
-                let max_blocks = if overlay_read { 512 } else { 8 };
+                let large_transfer = self.image.retail && (index == 18 || lba >= USER_START - 64);
+                let max_blocks = if large_transfer { 512 } else { 8 };
                 if mode != expected
                     || self.block_size != SECTOR_BYTES as u32
                     || !self.byte_count.is_multiple_of(512)
                     || if multi {
-                        !(2..=max_blocks).contains(&count) || (lba < USER_START && !overlay_read)
+                        !(2..=max_blocks).contains(&count) || (lba < USER_START && !large_transfer)
                     } else {
                         count != 1
                     }
@@ -504,6 +543,11 @@ impl Controller {
                     }
                     _ => Transfer::Write(lba),
                 };
+                if expected & WRITE != 0 {
+                    for word in std::mem::take(&mut self.prefill) {
+                        self.write_fifo(word);
+                    }
+                }
                 if sd
                     && self.sd_faults.data.as_ref().is_some_and(|fault| {
                         fault.command == index
@@ -517,7 +561,7 @@ impl Controller {
             }
             _ => {
                 // Unsupported commands, including SD probes on MMC, time out.
-                self.interrupts |= TIMEOUT;
+                self.interrupts |= TIMEOUT | if self.irq_control & 16 != 0 { DONE } else { 0 };
                 return;
             }
         }
@@ -531,7 +575,7 @@ impl Controller {
             && (self.argument == 0 || self.image.retail && self.argument == SD_RCA)
         {
             if std::mem::take(&mut self.sd_faults.stop_timeout) {
-                self.interrupts |= TIMEOUT;
+                self.interrupts |= TIMEOUT | if self.irq_control & 16 != 0 { DONE } else { 0 };
                 return true;
             }
             self.stop_pending = false;
@@ -593,6 +637,14 @@ impl Controller {
     }
 
     fn write_fifo(&mut self, word: u32) {
+        // The V3 driver fills the FIFO before issuing the write command.
+        if self.irq_control & 16 != 0
+            && matches!(self.transfer, Transfer::None)
+            && self.prefill.len() < 32
+        {
+            self.prefill.push(word);
+            return;
+        }
         if !matches!(self.transfer, Transfer::Write(_)) {
             self.interrupts |= FIFO_ERROR;
             return;

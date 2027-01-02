@@ -96,8 +96,10 @@ impl Nano {
         };
         let mut board = bus::Board::new(image.rx);
         if let Some(info) = retail {
-            board.load_retail(info.ram)?;
-            board.emmc = Some(Box::new(emmc::Controller::new(EmmcImage::retail(data))));
+            board.load_retail(info.ram.into_iter().chain(info.startup))?;
+            board.emmc = Some(Box::new(emmc::Controller::new(EmmcImage::retail(
+                &data[..data.len().min(opendac::nano_layout::SLOT_BYTES)],
+            ))));
         }
         if let Some(extension) = image.extension {
             board.load_extension(extension);
@@ -685,4 +687,18 @@ fn recho_navigation() {
     assert!(n.sd_reads() > 100);
     assert!(!n.cal_halted);
     assert!(n.drain_wire().into_iter().filter(|word| *word != 0).count() > 1000);
+}
+
+#[test]
+#[ignore = "requires local nanoFi development IMG"]
+fn nanofi_navigation() {
+    let data = std::fs::read(std::env::var_os("NANOFI_IMG").unwrap()).unwrap();
+    assert!(validate_release_slot(&data).is_err());
+    let mut nano = Nano::load(&data).unwrap();
+    nano.run(150_000_000).unwrap();
+    let home = *nano.frame();
+    assert_ne!(home, [0; 512]);
+    nano.input(Event::Rotate(1));
+    nano.run(30_000_000).unwrap();
+    assert_ne!(home, *nano.frame());
 }

@@ -1099,6 +1099,10 @@ fn snapshot(
     let mut steps = 0i32;
     // Allow the same boot and debounce budgets as the linked-player test.
     nano.run(24_000_000)?;
+    // V3 guests can still be loading overlays when the player is ready.
+    if nano.frame().iter().all(|byte| *byte == 0) {
+        nano.run(126_000_000)?;
+    }
     nano.drain();
     for action in args {
         let event = match action.to_str().ok_or("invalid action")? {
