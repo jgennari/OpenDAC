@@ -678,7 +678,7 @@ extern "C" fn run() -> bool {
         dev.preferences.boot(&mut t.slot, &mut t.ui);
         t.slot.peq_boot(&mut t.ui);
         #[cfg(feature = "split-player")]
-        t.slot.preload_screens();
+        t.slot.qualify_screens();
         t.ui.equalizer().set_live_preview(true);
     }
     dev.menu.render(&mut dev.frame);

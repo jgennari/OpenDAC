@@ -244,7 +244,33 @@ impl Slot {
         self.arena == Some(Ok(()))
     }
 
+    // Stay in main RX through the last restoration and companion check.
+    #[cfg(all(target_os = "none", feature = "split-player"))]
+    #[inline(never)]
+    pub(crate) fn qualify_screens(&mut self) {
+        if !self.session.owns(SessionMode::Control) || self.native_busy() {
+            return;
+        }
+        let result = highram::prove_screens(&mut ArenaProbe);
+        // SAFETY: the resident verifier enters Loader if any witness
+        // failed to restore or the sealed companion changed.
+        #[expect(unsafe_code)]
+        unsafe {
+            recheck_companion(result == Err(highram::Failure::Restore));
+        }
+        if result.is_ok() {
+            self.window.qualified = true;
+            self.preload_screens();
+        } else {
+            self.window.report[5] = 4;
+        }
+    }
+
     fn abandon_arena(&mut self) {
+        #[cfg(all(target_os = "none", feature = "split-player"))]
+        {
+            self.window = screens::Window::default();
+        }
         // A failed native retirement can leave clock or RAM timing unknown.
         // Drop the references from SYSRAM without accessing their referents.
         self.peq = None;

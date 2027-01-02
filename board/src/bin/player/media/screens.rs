@@ -13,6 +13,7 @@ static INDEX: [u8; DIRECTORY] = *include_bytes!("../../../../../target/signal-ov
 
 #[derive(Default)]
 pub(super) struct Window {
+    pub(super) qualified: bool,
     ready: Option<Screen>,
     staged: bool,
     pub(super) report: [u32; 6],
@@ -69,7 +70,7 @@ impl Slot {
     // Run after the startup proof and before mounting any user volume.
     // Failure disables the cached path without preventing normal startup.
     #[inline(never)]
-    pub(crate) fn preload_screens(&mut self) {
+    pub(super) fn preload_screens(&mut self) {
         if !self.session.acquire(SessionMode::Screens) {
             return;
         }
@@ -191,7 +192,7 @@ impl Slot {
 
     #[inline(never)]
     fn call(&mut self, screen: Screen, input: *const (), ui: &Ui, frame: &mut Framebuffer) -> bool {
-        if self.session.blocked() || self.native_fault != 0 {
+        if !self.window.qualified || self.session.blocked() || self.native_fault != 0 {
             return false;
         }
         if self.window.ready != Some(screen) && !self.replace_screen(screen, ui) {
